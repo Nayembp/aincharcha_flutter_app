@@ -1,0 +1,146 @@
+import 'package:firebase_core/firebase_core.dart';
+import 'package:firebase_messaging/firebase_messaging.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+import '../api/api_client.dart';
+import '../api/api_endpoints.dart';
+import 'device_service.dart';
+import 'storage_service.dart';
+
+@pragma('vm:entry-point')
+Future<void> firebaseMessagingBackgroundHandler(RemoteMessage message) async {
+  try {
+    await Firebase.initializeApp();
+  } catch (_) {}
+}
+
+class NotificationService {
+  static final FlutterLocalNotificationsPlugin _localNotifications =
+      FlutterLocalNotificationsPlugin();
+  static bool _firebaseInitialized = false;
+
+  static Future<void> init() async {
+    const androidInit = AndroidInitializationSettings('@mipmap/ic_launcher');
+    const iosInit = DarwinInitializationSettings();
+    const settings = InitializationSettings(android: androidInit, iOS: iosInit);
+
+    try {
+      await _localNotifications.initialize(settings: settings);
+
+      // Request Android 13+ permission
+      await _localNotifications
+          .resolvePlatformSpecificImplementation<
+              AndroidFlutterLocalNotificationsPlugin>()
+          ?.requestNotificationsPermission();
+    } catch (_) {
+      // Graceful initialization fallback
+    }
+  }
+
+  /// Initialize Firebase & FCM safely (no-op if google-services.json is not yet added).
+  static Future<void> initFirebase() async {
+    if (kIsWeb) return;
+
+    try {
+      await Firebase.initializeApp();
+      _firebaseInitialized = true;
+
+      FirebaseMessaging.onBackgroundMessage(firebaseMessagingBackgroundHandler);
+
+      final messaging = FirebaseMessaging.instance;
+      await messaging.requestPermission(
+        alert: true,
+        badge: true,
+        sound: true,
+      );
+
+      await messaging.setForegroundNotificationPresentationOptions(
+        alert: true,
+        badge: true,
+        sound: true,
+      );
+
+      // Show local notification when a push arrives while app is in foreground
+      FirebaseMessaging.onMessage.listen((RemoteMessage message) {
+        final title =
+            message.notification?.title ?? message.data['title']?.toString();
+        final body =
+            message.notification?.body ?? message.data['body']?.toString();
+        if (title != null && body != null) {
+          showNotification(
+            id: DateTime.now().millisecondsSinceEpoch ~/ 1000,
+            title: title,
+            body: body,
+            payload: message.data['action_url']?.toString(),
+          );
+        }
+      });
+
+      // Keep backend FCM token synced when refreshed
+      messaging.onTokenRefresh.listen((newToken) {
+        _sendFcmTokenToServer(newToken);
+      });
+    } catch (e) {
+      _firebaseInitialized = false;
+      debugPrint('Firebase init skipped/unavailable: $e');
+    }
+  }
+
+  static Future<String?> getFcmToken() async {
+    if (!_firebaseInitialized || kIsWeb) return null;
+    try {
+      return await FirebaseMessaging.instance.getToken();
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static Future<void> syncFcmTokenToServer() async {
+    if (!_firebaseInitialized || kIsWeb) return;
+    if (StorageService.getToken() == null) return;
+    final token = await getFcmToken();
+    if (token != null && token.isNotEmpty) {
+      await _sendFcmTokenToServer(token);
+    }
+  }
+
+  static Future<void> _sendFcmTokenToServer(String fcmToken) async {
+    if (StorageService.getToken() == null) return;
+    try {
+      await ApiClient.dio.post(
+        ApiEndpoints.updateFcmToken,
+        data: {
+          'fcm_token': fcmToken,
+          'device_uuid': DeviceService.deviceUuid,
+          'device_model': DeviceService.deviceModel,
+        },
+      );
+    } catch (_) {
+      // Non-blocking background sync
+    }
+  }
+
+  static Future<void> showNotification({
+    required int id,
+    required String title,
+    required String body,
+    String? payload,
+  }) async {
+    const androidDetails = AndroidNotificationDetails(
+      'aincharcha_alerts',
+      'আইনচর্চা নোটিফিকেশন',
+      channelDescription: 'লাইভ ক্লাস, পরীক্ষা ও অন্যান্য গুরুত্বপূর্ণ নোটিফিকেশন',
+      importance: Importance.max,
+      priority: Priority.high,
+      showWhen: true,
+    );
+    const notificationDetails = NotificationDetails(android: androidDetails);
+    await _localNotifications.show(
+      id: id,
+      title: title,
+      body: body,
+      notificationDetails: notificationDetails,
+      payload: payload,
+    );
+  }
+}

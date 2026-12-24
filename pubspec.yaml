@@ -1,0 +1,95 @@
+name: aincharcha_app
+description: "Aincharcha Student Mobile & Web Application"
+publish_to: 'none'
+
+version: 1.0.4+5
+
+environment:
+  sdk: ^3.12.2
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+  cupertino_icons: ^1.0.8
+  dio: ^5.11.1
+  shared_preferences: ^2.5.6
+  provider: ^6.1.5+1
+  google_fonts: ^8.2.1
+  intl: ^0.20.2
+  image_picker: ^1.2.4
+  file_picker: ^13.1.0
+  url_launcher: ^6.3.3
+  path_provider: ^2.1.6
+  open_filex: ^4.7.0
+  cached_network_image: ^4.0.3
+  flutter_local_notifications: ^22.3.2
+  firebase_core: ^3.12.1
+  firebase_messaging: ^15.2.4
+  device_info_plus: ^13.3.0
+  flutter_widget_from_html: ^0.17.4
+  audioplayers: ^6.8.1
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+  flutter_launcher_icons: ^0.14.4
+
+flutter_launcher_icons:
+  android: "ic_launcher"
+  ios: true
+  image_path: "assets/images/logo.png"
+  adaptive_icon_background: "#FFFFFF"
+  adaptive_icon_foreground: "assets/images/logo.png"
+
+flutter:
+  uses-material-design: true
+
+  assets:
+    - assets/fonts/
+    - assets/images/
+
+  fonts:
+    - family: HindSiliguri
+      fonts:
+        - asset: assets/fonts/HindSiliguri-Regular.ttf
+          weight: 300
+        - asset: assets/fonts/HindSiliguri-Regular.ttf
+          weight: 400
+        - asset: assets/fonts/HindSiliguri-Medium.ttf
+          weight: 500
+        - asset: assets/fonts/HindSiliguri-Bold.ttf
+          weight: 600
+        - asset: assets/fonts/HindSiliguri-Bold.ttf
+          weight: 700
+        - asset: assets/fonts/HindSiliguri-Bold.ttf
+          weight: 800
+        - asset: assets/fonts/HindSiliguri-Bold.ttf
+          weight: 900
+    - family: SolaimanLipi
+      fonts:
+        - asset: assets/fonts/SolaimanLipi.ttf
+          weight: 300
+        - asset: assets/fonts/SolaimanLipi.ttf
+          weight: 400
+        - asset: assets/fonts/SolaimanLipi.ttf
+          weight: 500
+        - asset: assets/fonts/SolaimanLipi_Bold.ttf
+          weight: 600
+        - asset: assets/fonts/SolaimanLipi_Bold.ttf
+          weight: 700
+        - asset: assets/fonts/SolaimanLipi_Bold.ttf
+          weight: 800
+        - asset: assets/fonts/SolaimanLipi_Bold.ttf
+          weight: 900
+    - family: NotoSansBengali
+      fonts:
+        - asset: assets/fonts/NotoSansBengali.ttf
+          weight: 400
+        - asset: assets/fonts/NotoSansBengali.ttf
+          weight: 500
+        - asset: assets/fonts/NotoSansBengali.ttf
+          weight: 600
+        - asset: assets/fonts/NotoSansBengali.ttf
+          weight: 700

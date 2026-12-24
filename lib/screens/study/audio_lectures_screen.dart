@@ -1,0 +1,1394 @@
+import 'dart:io';
+import 'package:audioplayers/audioplayers.dart';
+import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+import '../../core/api/api_client.dart';
+import '../../core/api/api_endpoints.dart';
+import '../../core/services/offline_sync_service.dart';
+import '../../core/services/storage_service.dart';
+import '../../core/theme/app_colors.dart';
+import '../../core/theme/app_theme.dart';
+import '../../core/utils/bn_formatter.dart';
+import '../../core/widgets/app_dialog.dart';
+import '../../models/audio_lecture_model.dart';
+import '../../providers/auth_provider.dart';
+import '../../providers/download_provider.dart';
+import '../../providers/shell_navigation_provider.dart';
+import '../../providers/theme_provider.dart';
+import '../../widgets/app_top_bar.dart';
+
+class AudioLecturesScreen extends StatefulWidget {
+  final int? initialSubjectId;
+  const AudioLecturesScreen({super.key, this.initialSubjectId});
+
+  @override
+  State<AudioLecturesScreen> createState() => _AudioLecturesScreenState();
+}
+
+class _AudioLecturesScreenState extends State<AudioLecturesScreen> {
+  bool _isLoading = true;
+  String? _errorMessage;
+  List<AudioLectureModel> _allAudios = [];
+
+  Map<String, dynamic>? _selectedSubject;
+  int? _selectedChapterId; // null = all chapters, 0 = general lectures, >0 = specific chapter
+  String _searchQuery = '';
+
+  // Active playing audio state with real AudioPlayer
+  final AudioPlayer _audioPlayer = AudioPlayer();
+  AudioLectureModel? _playingAudio;
+  bool _isPlaying = false;
+  Duration _duration = Duration.zero;
+  Duration _position = Duration.zero;
+
+  @override
+  void initState() {
+    super.initState();
+
+    // Attach Audio Player Listeners for Real Sound, Duration & Seeking
+    _audioPlayer.onDurationChanged.listen((d) {
+      if (mounted) setState(() => _duration = d);
+    });
+
+    _audioPlayer.onPositionChanged.listen((p) {
+      if (mounted) setState(() => _position = p);
+    });
+
+    _audioPlayer.onPlayerStateChanged.listen((state) {
+      if (mounted) {
+        setState(() {
+          _isPlaying = state == PlayerState.playing;
+        });
+      }
+    });
+
+    _audioPlayer.onPlayerComplete.listen((_) {
+      if (mounted) {
+        setState(() {
+          _isPlaying = false;
+          _position = Duration.zero;
+        });
+      }
+    });
+
+    // 0ms INSTANT LOAD: Load cached audios immediately from storage before any network request
+    final cached = StorageService.getCachedAudioLectures();
+    if (cached.isNotEmpty) {
+      try {
+        _allAudios = cached
+            .map((a) => AudioLectureModel.fromJson(a as Map<String, dynamic>))
+            .toList();
+        _isLoading = false;
+      } catch (_) {}
+    }
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final syncService = Provider.of<OfflineSyncService>(context, listen: false);
+      if (syncService.subjects.isEmpty && !syncService.isSyncing) {
+        syncService.syncWithServer();
+      }
+      if (widget.initialSubjectId != null && syncService.subjects.isNotEmpty) {
+        final match = syncService.subjects.firstWhere(
+          (s) => s['id'] == widget.initialSubjectId,
+          orElse: () => null,
+        );
+        if (match != null) {
+          _selectedSubject = match;
+        }
+      }
+    });
+    _fetchAudioLectures();
+  }
+
+  @override
+  void dispose() {
+    _audioPlayer.dispose();
+    super.dispose();
+  }
+
+  Future<void> _fetchAudioLectures() async {
+    if (_allAudios.isEmpty) {
+      setState(() {
+        _isLoading = true;
+        _errorMessage = null;
+      });
+    }
+
+    try {
+      final res = await ApiClient.dio.get(ApiEndpoints.audioLectures);
+      if (res.data['success'] == true) {
+        final rawList = res.data['audios'] as List? ?? [];
+        final list = rawList
+            .map((a) => AudioLectureModel.fromJson(a as Map<String, dynamic>))
+            .toList();
+
+        setState(() {
+          _allAudios = list;
+          _isLoading = false;
+        });
+        await StorageService.saveCachedAudioLectures(rawList);
+      } else {
+        if (_allAudios.isEmpty) {
+          setState(() {
+            _errorMessage = res.data['message'] ?? 'অডিও লেকচার লোড করা যায়নি।';
+            _isLoading = false;
+          });
+        }
+      }
+    } catch (e) {
+      if (_allAudios.isEmpty) {
+        setState(() {
+          _errorMessage = 'অডিও লেকচার লোড করতে নেটওয়ার্ক সমস্যা হয়েছে।';
+          _isLoading = false;
+        });
+      }
+    }
+  }
+
+  // Filter logic based on Subject, Chapter and Search Query
+  List<AudioLectureModel> get _filteredAudios {
+    List<AudioLectureModel> list = _allAudios;
+
+    if (_selectedSubject != null) {
+      final subId = _selectedSubject!['id'];
+      list = list.where((a) => a.subjectId == subId).toList();
+    }
+
+    if (_selectedChapterId != null && _selectedChapterId != -1) {
+      if (_selectedChapterId == 0) {
+        list = list.where((a) => a.chapterId == null).toList();
+      } else {
+        list = list.where((a) => a.chapterId == _selectedChapterId).toList();
+      }
+    }
+
+    if (_searchQuery.trim().isNotEmpty) {
+      final q = _searchQuery.trim().toLowerCase();
+      list = list.where((a) {
+        return a.title.toLowerCase().contains(q) ||
+            a.topicName.toLowerCase().contains(q) ||
+            a.subjectName.toLowerCase().contains(q) ||
+            (a.chapterName != null && a.chapterName!.toLowerCase().contains(q));
+      }).toList();
+    }
+
+    return list;
+  }
+
+  IconData _getLawIcon(String name) {
+    if (name.contains('ফৌজদারী') || name.contains('কার্যবিধি')) return Icons.gavel_rounded;
+    if (name.contains('দন্ডবিধি') || name.contains('দণ্ডবিধি')) return Icons.shield_rounded;
+    if (name.contains('সাক্ষ্য')) return Icons.verified_user_rounded;
+    if (name.contains('পিআরবি') || name.contains('পুলিশ')) return Icons.local_police_rounded;
+    if (name.contains('সড়ক')) return Icons.directions_car_rounded;
+    if (name.contains('মাইনর')) return Icons.menu_book_rounded;
+    return Icons.headphones_rounded;
+  }
+
+  String _formatDuration(Duration d) {
+    String twoDigits(int n) => n.toString().padLeft(2, '0');
+    final minutes = twoDigits(d.inMinutes.remainder(60));
+    final seconds = twoDigits(d.inSeconds.remainder(60));
+    return '${BnFormatter.toBn(minutes)}:${BnFormatter.toBn(seconds)}';
+  }
+
+  Future<void> _toggleAudioPlay(AudioLectureModel audio, String localPath) async {
+    try {
+      if (_playingAudio?.id == audio.id) {
+        if (_isPlaying) {
+          await _audioPlayer.pause();
+        } else {
+          await _audioPlayer.resume();
+        }
+        return;
+      }
+
+      await _audioPlayer.stop();
+      setState(() {
+        _playingAudio = audio;
+        _isPlaying = false;
+        _position = Duration.zero;
+        _duration = Duration.zero;
+      });
+
+      final resolvedUrl = ApiEndpoints.resolveImageUrl(audio.fileUrl);
+
+      if (kIsWeb) {
+        await _audioPlayer.play(UrlSource(resolvedUrl));
+      } else {
+        final file = File(localPath);
+        if (await file.exists() && await file.length() > 0) {
+          await _audioPlayer.play(DeviceFileSource(localPath));
+        } else {
+          await _audioPlayer.play(UrlSource(resolvedUrl));
+        }
+      }
+    } catch (e) {
+      if (mounted) {
+        AppDialog.showError(
+          context: context,
+          title: 'প্লেব্যাক সমস্যা',
+          message: 'অডিও ফাইলটি প্লে করতে সমস্যা হয়েছে। অডিও ফাইলটি ফাইল রিফ্রেশ বা রে-ডাউনলোড করে চেষ্টা করুন।',
+        );
+      }
+    }
+  }
+
+  Future<void> _stopAudio() async {
+    await _audioPlayer.stop();
+    setState(() {
+      _playingAudio = null;
+      _isPlaying = false;
+      _position = Duration.zero;
+      _duration = Duration.zero;
+    });
+  }
+
+  // --- PACKAGE UNLOCK MODAL ---
+  void _showPackagesUnlockModal() async {
+    List<dynamic> packages = [];
+
+    try {
+      final res = await ApiClient.dio.get('/packages');
+      if (res.data['success'] == true) {
+        packages = res.data['packages'] as List? ?? [];
+      }
+    } catch (_) {}
+
+    if (!mounted) return;
+
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) {
+        final isDark = Provider.of<ThemeProvider>(ctx, listen: false).isDarkMode;
+        final user = Provider.of<AuthProvider>(context, listen: false).user;
+        final balance = user?.walletBalance ?? 0.0;
+
+        return Center(
+          child: ConstrainedBox(
+            constraints: BoxConstraints(maxWidth: 550, maxHeight: MediaQuery.of(ctx).size.height * 0.88),
+            child: Container(
+              padding: const EdgeInsets.all(18),
+              decoration: BoxDecoration(
+                color: isDark ? const Color(0xFF1E293B) : Colors.white,
+                borderRadius: const BorderRadius.vertical(top: Radius.circular(22)),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Row(
+                        children: [
+                          const Icon(Icons.workspace_premium_rounded, color: Color(0xFFD97706), size: 22),
+                          const SizedBox(width: 8),
+                          Text('আইনচর্চা প্রিমিয়াম প্যাকেজসমূহ', style: AppTheme.bnStyle(fontSize: 15, fontWeight: FontWeight.bold)),
+                        ],
+                      ),
+                      IconButton(icon: const Icon(Icons.close_rounded, size: 20), onPressed: () => Navigator.pop(ctx)),
+                    ],
+                  ),
+                  const Divider(height: 12),
+                  Text(
+                    'আইনচর্চার সকল আইনের ধারা, অডিও ও ভিডিও লেকচার, ৫,০০০+ এমসিকিউ প্রশ্নব্যাংক ও মডেল টেস্ট আনলক করতে প্যাকেজ বেছে নিন।',
+                    style: AppTheme.bnStyle(fontSize: 11.5, color: Colors.grey),
+                  ),
+                  const SizedBox(height: 10),
+
+                  // Wallet Spendable Status Card
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                    margin: const EdgeInsets.only(bottom: 10),
+                    decoration: BoxDecoration(
+                      color: isDark ? const Color(0xFF0F172A) : const Color(0xFFF1F5F9),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(
+                        color: isDark ? const Color(0xFF334155) : const Color(0xFFCBD5E1),
+                        width: 0.8,
+                      ),
+                    ),
+                    child: Row(
+                      children: [
+                        const Icon(Icons.account_balance_wallet_rounded, size: 20, color: Color(0xFF059669)),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                children: [
+                                  Text('ব্যয়যোগ্য ব্যালেন্স: ', style: AppTheme.bnStyle(fontSize: 11.5, color: isDark ? Colors.grey.shade400 : Colors.grey.shade700)),
+                                  Text(
+                                    '৳ ${BnFormatter.toBn(balance)}',
+                                    style: AppTheme.bnStyle(fontSize: 12.5, fontWeight: FontWeight.bold, color: const Color(0xFF059669)),
+                                  ),
+                                ],
+                              ),
+                              if ((user?.walletLockedBalance ?? 0) > 0)
+                                Padding(
+                                  padding: const EdgeInsets.only(top: 2),
+                                  child: Text(
+                                    'পেন্ডিং ব্যাচ আবেদন লকড: ৳ ${BnFormatter.toBn(user!.walletLockedBalance)} (মোট: ৳ ${BnFormatter.toBn(user.walletGrossBalance)})',
+                                    style: AppTheme.bnStyle(fontSize: 10, color: const Color(0xFFD97706), fontWeight: FontWeight.w600),
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                        TextButton(
+                          onPressed: () {
+                            Navigator.pop(ctx);
+                            Provider.of<ShellNavigationProvider>(context, listen: false).switchTab(2);
+                          },
+                          style: TextButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                            minimumSize: Size.zero,
+                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          ),
+                          child: Text(
+                            'রিচার্জ',
+                            style: AppTheme.bnStyle(fontSize: 11.5, fontWeight: FontWeight.bold, color: const Color(0xFFD97706)),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+
+                  Expanded(
+                    child: packages.isEmpty
+                        ? const Center(child: CircularProgressIndicator(strokeWidth: 2.5))
+                        : ListView.separated(
+                            itemCount: packages.length,
+                            separatorBuilder: (_, _) => const SizedBox(height: 10),
+                            itemBuilder: (c, idx) {
+                              final pkg = packages[idx];
+                              final price = BnFormatter.parseDouble(pkg['price']);
+                              final canAfford = balance >= price;
+                              final waiveBatchFee = pkg['waive_platform_charge'] == true;
+
+                              return Container(
+                                padding: const EdgeInsets.all(14),
+                                decoration: BoxDecoration(
+                                  color: isDark ? const Color(0xFF0F172A) : const Color(0xFFF8FAFC),
+                                  borderRadius: BorderRadius.circular(12),
+                                  border: Border.all(
+                                    color: waiveBatchFee ? const Color(0xFF059669) : (isDark ? AppColors.darkCardBorder : AppColors.lightCardBorder),
+                                    width: waiveBatchFee ? 1.4 : 0.8,
+                                  ),
+                                ),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Row(
+                                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                      children: [
+                                        Expanded(
+                                          child: Text(pkg['title'] ?? pkg['name'] ?? '', style: AppTheme.bnStyle(fontSize: 14, fontWeight: FontWeight.bold)),
+                                        ),
+                                        Container(
+                                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                                          decoration: BoxDecoration(
+                                            color: const Color(0xFFD97706).withValues(alpha: 0.15),
+                                            borderRadius: BorderRadius.circular(6),
+                                          ),
+                                          child: Text('৳ ${BnFormatter.toBn(price)}', style: AppTheme.bnStyle(fontSize: 13, fontWeight: FontWeight.bold, color: const Color(0xFFD97706))),
+                                        ),
+                                      ],
+                                    ),
+                                    const SizedBox(height: 4),
+                                    Text(
+                                      waiveBatchFee ? '★ অ্যাপ স্টাডি + টিচার ব্যাচের প্ল্যাটফর্ম চার্জ ফ্রি অন্তর্ভুক্ত' : '★ শুধুমাত্র অ্যাপের প্রশ্নব্যাংক ও অডিও-ভিডিও কনটেন্ট',
+                                      style: AppTheme.bnStyle(fontSize: 11, color: waiveBatchFee ? const Color(0xFF059669) : Colors.grey, fontWeight: FontWeight.bold),
+                                    ),
+                                    const SizedBox(height: 10),
+                                    SizedBox(
+                                      width: double.infinity,
+                                      child: canAfford
+                                          ? ElevatedButton.icon(
+                                              onPressed: () async {
+                                                final confirm = await showDialog<bool>(
+                                                  context: ctx,
+                                                  builder: (dlgCtx) => AlertDialog(
+                                                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                                                    title: Row(
+                                                      children: [
+                                                        const Icon(Icons.help_outline_rounded, color: Color(0xFFD97706), size: 22),
+                                                        const SizedBox(width: 8),
+                                                        Text('প্যাকেজ ক্রয়ের নিশ্চয়তা', style: AppTheme.bnStyle(fontSize: 14.5, fontWeight: FontWeight.bold)),
+                                                      ],
+                                                    ),
+                                                    content: Text(
+                                                      'আপনি কি নিশ্চিত যে আপনার ওয়ালেট ব্যালেন্স থেকে ৳${BnFormatter.toBn(price)} কেটে নিয়ে "${pkg['title'] ?? pkg['name']}" প্যাকেজটি সক্রিয় করতে চান?',
+                                                      style: AppTheme.bnStyle(fontSize: 12.5, height: 1.4),
+                                                    ),
+                                                    actions: [
+                                                      TextButton(
+                                                        onPressed: () => Navigator.pop(dlgCtx, false),
+                                                        child: Text('বাতিল', style: AppTheme.bnStyle(color: Colors.grey)),
+                                                      ),
+                                                      ElevatedButton(
+                                                        onPressed: () => Navigator.pop(dlgCtx, true),
+                                                        style: ElevatedButton.styleFrom(
+                                                          backgroundColor: const Color(0xFFD97706),
+                                                          foregroundColor: Colors.white,
+                                                        ),
+                                                        child: Text('হ্যাঁ, নিশ্চিত করুন', style: AppTheme.bnStyle(fontWeight: FontWeight.bold)),
+                                                      ),
+                                                    ],
+                                                  ),
+                                                );
+
+                                                if (confirm != true) return;
+
+                                                if (ctx.mounted) Navigator.pop(ctx);
+                                                try {
+                                                  final buyRes = await ApiClient.dio.post('/packages/buy', data: {
+                                                    'package_id': pkg['id'],
+                                                    'payment_method': 'wallet',
+                                                    'transaction_id': 'WALLET',
+                                                  });
+                                                  if (!mounted) return;
+                                                  if (buyRes.data['success'] == true) {
+                                                    final auth = Provider.of<AuthProvider>(context, listen: false);
+                                                    final messenger = ScaffoldMessenger.of(context);
+                                                    await auth.fetchProfile();
+                                                    if (!mounted) return;
+                                                    messenger.showSnackBar(
+                                                      SnackBar(
+                                                        content: Text(buyRes.data['message'] ?? 'প্যাকেজ সক্রিয় হয়েছে!', style: AppTheme.bnStyle(color: Colors.white)),
+                                                        backgroundColor: const Color(0xFF059669),
+                                                      ),
+                                                    );
+                                                    setState(() {});
+                                                  }
+                                                } on DioException catch (e) {
+                                                  if (!mounted) return;
+                                                  final msg = e.response?.data?['message']?.toString() ?? 'প্যাকেজ ক্রয় সম্পন্ন করা যায়নি।';
+                                                  AppDialog.showError(context: context, title: 'ব্যর্থ হয়েছে', message: msg);
+                                                } catch (e) {
+                                                  if (!mounted) return;
+                                                  AppDialog.showError(context: context, title: 'ব্যর্থ হয়েছে', message: 'প্যাকেজ ক্রয় সম্পন্ন করা যায়নি। পুনরায় চেষ্টা করুন।');
+                                                }
+                                              },
+                                              style: ElevatedButton.styleFrom(
+                                                backgroundColor: const Color(0xFF059669),
+                                                padding: const EdgeInsets.symmetric(vertical: 8),
+                                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                                              ),
+                                              icon: const Icon(Icons.check_circle_rounded, size: 16, color: Colors.white),
+                                              label: Text('ওয়ালেট দিয়ে কিনুন (৳ ${BnFormatter.toBn(price)})', style: AppTheme.bnStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Colors.white)),
+                                            )
+                                          : Row(
+                                              children: [
+                                                Expanded(
+                                                  child: ElevatedButton.icon(
+                                                    onPressed: () {
+                                                      Navigator.pop(ctx);
+                                                      AppDialog.showDirectPackagePaymentModal(
+                                                        context,
+                                                        pkg,
+                                                        onSuccess: () => setState(() {}),
+                                                      );
+                                                    },
+                                                    style: ElevatedButton.styleFrom(
+                                                      backgroundColor: const Color(0xFF0F766E),
+                                                      padding: const EdgeInsets.symmetric(vertical: 8),
+                                                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                                                    ),
+                                                    icon: const Icon(Icons.payment_rounded, size: 16, color: Colors.white),
+                                                    label: Text('সরাসরি কিনুন (বিকাশ/নগদ)', style: AppTheme.bnStyle(fontSize: 11.5, fontWeight: FontWeight.bold, color: Colors.white)),
+                                                  ),
+                                                ),
+                                                const SizedBox(width: 8),
+                                                Expanded(
+                                                  child: OutlinedButton.icon(
+                                                    onPressed: () {
+                                                      Navigator.pop(ctx);
+                                                      Provider.of<ShellNavigationProvider>(context, listen: false).switchTab(2);
+                                                    },
+                                                    style: OutlinedButton.styleFrom(
+                                                      side: const BorderSide(color: Color(0xFFD97706)),
+                                                      padding: const EdgeInsets.symmetric(vertical: 8),
+                                                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                                                    ),
+                                                    icon: const Icon(Icons.account_balance_wallet_rounded, size: 16, color: Color(0xFFD97706)),
+                                                    label: Text('ওয়ালেট রিচার্জ', style: AppTheme.bnStyle(fontSize: 11.5, fontWeight: FontWeight.bold, color: const Color(0xFFD97706))),
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
+                                    ),
+                                  ],
+                                ),
+                              );
+                            },
+                          ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Provider.of<ThemeProvider>(context).isDarkMode;
+    final authUser = Provider.of<AuthProvider>(context).user;
+    final syncService = Provider.of<OfflineSyncService>(context);
+    final hasSubPage = Provider.of<ShellNavigationProvider>(context).hasSubPage;
+
+    final subjects = syncService.subjects;
+    final chapters = syncService.chapters;
+
+    // Filtered Chapters for selected subject
+    final activeChapters = _selectedSubject != null
+        ? chapters.where((c) => c['subject_id'] == _selectedSubject!['id']).toList()
+        : [];
+
+    // Freemium 15 Items Preview Limit
+    final bool isPremiumEnforced = authUser?.appPremiumEnforced ?? true;
+    final bool hasFullAccess = !isPremiumEnforced || (authUser?.hasActivePlan == true);
+
+    final currentAudioList = _filteredAudios;
+    final audiosToDisplay = hasFullAccess ? currentAudioList : currentAudioList.take(15).toList();
+    final bool showUnlockCard = !hasFullAccess && (currentAudioList.length > 15);
+
+    return Scaffold(
+      backgroundColor: isDark ? AppColors.darkBackground : AppColors.lightBackground,
+      appBar: hasSubPage ? null : const AppTopBar(title: 'অডিও লেকচার হাব', showBackButton: true),
+      body: Column(
+        children: [
+          // Search & Navigation Header Bar
+          Container(
+            padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
+            decoration: BoxDecoration(
+              color: isDark ? AppColors.darkSurface : Colors.white,
+              border: Border(bottom: BorderSide(color: isDark ? AppColors.darkCardBorder : Colors.grey.shade200)),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                // Search Input
+                TextField(
+                  onChanged: (val) {
+                    setState(() {
+                      _searchQuery = val;
+                    });
+                  },
+                  style: AppTheme.bnStyle(
+                    fontSize: 12.5,
+                    color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
+                  ),
+                  decoration: InputDecoration(
+                    hintText: 'অডিও শিরোনাম, টপিক বা বিষয় দিয়ে খুঁজুন...',
+                    hintStyle: AppTheme.bnStyle(fontSize: 12, color: isDark ? AppColors.darkTextSecondary : Colors.grey),
+                    prefixIcon: Icon(Icons.search_rounded, size: 20, color: AppColors.primaryFor(isDark)),
+                    suffixIcon: _searchQuery.isNotEmpty
+                        ? IconButton(
+                            icon: const Icon(Icons.clear, size: 18),
+                            onPressed: () {
+                              setState(() {
+                                _searchQuery = '';
+                              });
+                            },
+                          )
+                        : null,
+                    isDense: true,
+                    filled: true,
+                    fillColor: isDark ? const Color(0xFF0F172A) : Colors.grey.shade100,
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide.none),
+                  ),
+                ),
+
+                // Breadcrumb Navigation
+                if (_selectedSubject != null) ...[
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      InkWell(
+                        onTap: () {
+                          setState(() {
+                            if (_selectedChapterId != null) {
+                              _selectedChapterId = null;
+                            } else {
+                              _selectedSubject = null;
+                            }
+                          });
+                        },
+                        borderRadius: BorderRadius.circular(6),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                          decoration: BoxDecoration(
+                            color: AppColors.primary.withValues(alpha: 0.1),
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(Icons.arrow_back_rounded, size: 13, color: AppColors.primary),
+                              const SizedBox(width: 4),
+                              Text(
+                                _selectedChapterId != null ? 'অধ্যায় তালিকা' : 'সকল আইন ও বিষয়',
+                                style: AppTheme.bnStyle(fontSize: 11, fontWeight: FontWeight.bold, color: AppColors.primary),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          '${_selectedSubject!['name']}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: AppTheme.bnStyle(fontSize: 11.5, fontWeight: FontWeight.bold),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ],
+            ),
+          ),
+
+          // Main Content Hierarchy
+          Expanded(
+            child: _buildMainContent(
+              isDark: isDark,
+              audiosToDisplay: audiosToDisplay,
+              showUnlockCard: showUnlockCard,
+              subjects: subjects,
+              activeChapters: activeChapters,
+              currentAudioList: currentAudioList,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildMainContent({
+    required bool isDark,
+    required List<AudioLectureModel> audiosToDisplay,
+    required bool showUnlockCard,
+    required List<dynamic> subjects,
+    required List<dynamic> activeChapters,
+    required List<AudioLectureModel> currentAudioList,
+  }) {
+    if (_isLoading && _allAudios.isEmpty) {
+      return const Center(child: CircularProgressIndicator(strokeWidth: 2.5));
+    }
+
+    if (_errorMessage != null && _allAudios.isEmpty) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              const Icon(Icons.error_outline_rounded, size: 48, color: AppColors.error),
+              const SizedBox(height: 12),
+              Text(_errorMessage!, style: AppTheme.bnStyle(fontSize: 13, fontWeight: FontWeight.bold), textAlign: TextAlign.center),
+              const SizedBox(height: 16),
+              ElevatedButton.icon(
+                onPressed: _fetchAudioLectures,
+                icon: const Icon(Icons.refresh_rounded, size: 16),
+                label: Text('পুনরায় চেষ্টা করুন', style: AppTheme.bnStyle(fontSize: 12)),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    // LEVEL 1: ALL SUBJECTS / LAWS LIST (When no subject selected & not searching)
+    if (_selectedSubject == null && _searchQuery.isEmpty) {
+      final activeSubjects = subjects.where((subj) {
+        final subId = BnFormatter.parseInt(subj['id']);
+        final count = _allAudios.where((a) => a.subjectId == subId).length;
+        return count > 0; // Only show subjects where audio lectures exist!
+      }).toList();
+
+      if (activeSubjects.isEmpty) {
+        return RefreshIndicator(
+          onRefresh: () async {
+            final syncService = Provider.of<OfflineSyncService>(context, listen: false);
+            await syncService.syncWithServer();
+            await _fetchAudioLectures();
+          },
+          child: LayoutBuilder(
+            builder: (context, constraints) => SingleChildScrollView(
+              physics: const AlwaysScrollableScrollPhysics(),
+              child: ConstrainedBox(
+                constraints: BoxConstraints(minHeight: constraints.maxHeight),
+                child: Center(
+                  child: Padding(
+                    padding: const EdgeInsets.all(24),
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.all(18),
+                          decoration: BoxDecoration(
+                            color: AppColors.primary.withValues(alpha: 0.1),
+                            shape: BoxShape.circle,
+                          ),
+                          child: Icon(Icons.headphones_rounded, size: 48, color: AppColors.primary),
+                        ),
+                        const SizedBox(height: 16),
+                        Text(
+                          'বর্তমানে কোনো অডিও লেকচার পাওয়া যায়নি',
+                          style: AppTheme.bnStyle(fontSize: 15, fontWeight: FontWeight.bold),
+                          textAlign: TextAlign.center,
+                        ),
+                        const SizedBox(height: 6),
+                        Text(
+                          'নতুন অডিও লেকচার যুক্ত হলে এখানে স্বয়ংক্রিয়ভাবে প্রদর্শিত হবে। পেজটি টান দিয়ে রিফ্রেশ করতে পারেন।',
+                          style: AppTheme.bnStyle(fontSize: 12, color: Colors.grey),
+                          textAlign: TextAlign.center,
+                        ),
+                        const SizedBox(height: 18),
+                        ElevatedButton.icon(
+                          onPressed: () async {
+                            final syncService = Provider.of<OfflineSyncService>(context, listen: false);
+                            await syncService.syncWithServer();
+                            await _fetchAudioLectures();
+                          },
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: AppColors.primary,
+                            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                          ),
+                          icon: const Icon(Icons.refresh_rounded, size: 18, color: Colors.white),
+                          label: Text(
+                            'সার্ভার থেকে রিফ্রেশ করুন',
+                            style: AppTheme.bnStyle(fontSize: 12.5, fontWeight: FontWeight.bold, color: Colors.white),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+      }
+
+      return RefreshIndicator(
+        onRefresh: () async {
+          final syncService = Provider.of<OfflineSyncService>(context, listen: false);
+          await syncService.syncWithServer();
+          await _fetchAudioLectures();
+        },
+        child: ListView.builder(
+          padding: const EdgeInsets.all(12),
+          itemCount: activeSubjects.length,
+          itemBuilder: (context, index) {
+            final subj = activeSubjects[index];
+            final name = (subj['name'] ?? 'আইন').toString();
+            final count = _allAudios.where((a) => a.subjectId == BnFormatter.parseInt(subj['id'])).length;
+
+            return Card(
+              elevation: 0,
+              margin: const EdgeInsets.only(bottom: 10),
+              color: isDark ? AppColors.darkSurface : Colors.white,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
+                side: BorderSide(color: isDark ? AppColors.darkCardBorder : AppColors.lightCardBorder, width: 0.8),
+              ),
+              child: InkWell(
+                onTap: () {
+                  setState(() {
+                    _selectedSubject = subj;
+                    _selectedChapterId = null;
+                  });
+                },
+                borderRadius: BorderRadius.circular(12),
+                child: Padding(
+                  padding: const EdgeInsets.all(14),
+                  child: Row(
+                    children: [
+                      CircleAvatar(
+                        radius: 22,
+                        backgroundColor: const Color(0xFFEA580C).withValues(alpha: 0.12),
+                        child: Icon(_getLawIcon(name), color: const Color(0xFFEA580C), size: 22),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(name, style: AppTheme.bnStyle(fontSize: 14, fontWeight: FontWeight.bold)),
+                            const SizedBox(height: 2),
+                            Text(
+                              '${BnFormatter.toBn(count)}টি অডিও লেকচার',
+                              style: AppTheme.bnStyle(fontSize: 11.5, color: Colors.grey),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const Icon(Icons.arrow_forward_ios_rounded, size: 15, color: Colors.grey),
+                    ],
+                  ),
+                ),
+              ),
+            );
+          },
+        ),
+      );
+    }
+
+    // LEVEL 2: DIRECT AUDIO LIST FOR SELECTED SUBJECT (With Chapter Chips)
+    return Column(
+      children: [
+        // Horizontal Chapter / Topic Chips Filter
+        if (_selectedSubject != null && _searchQuery.isEmpty && activeChapters.isNotEmpty)
+          _buildChapterChipsFilter(activeChapters, isDark),
+
+        // Audio Cards List
+        Expanded(
+          child: RefreshIndicator(
+            onRefresh: _fetchAudioLectures,
+            child: audiosToDisplay.isEmpty
+                ? Center(
+                    child: Padding(
+                      padding: const EdgeInsets.all(24),
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          const Icon(Icons.mic_off_rounded, size: 54, color: Colors.grey),
+                          const SizedBox(height: 12),
+                          Text('এই অধ্যায়ে কোনো অডিও লেকচার পাওয়া যায়নি', style: AppTheme.bnStyle(fontSize: 14, fontWeight: FontWeight.bold)),
+                          const SizedBox(height: 4),
+                          Text('অন্য কোনো অধ্যায় নির্বাচন করুন অথবা সকল অধ্যায় বেছে নিন।',
+                              textAlign: TextAlign.center, style: AppTheme.bnStyle(fontSize: 12, color: Colors.grey)),
+                        ],
+                      ),
+                    ),
+                  )
+                : ListView.builder(
+                    padding: const EdgeInsets.fromLTRB(12, 10, 12, 30),
+                    itemCount: audiosToDisplay.length + (showUnlockCard ? 1 : 0),
+                    itemBuilder: (context, index) {
+                      if (showUnlockCard && index == audiosToDisplay.length) {
+                        return _buildUnlockCard(isDark, currentAudioList.length - 15);
+                      }
+                      final audio = audiosToDisplay[index];
+                      return _buildAudioCard(audio, isDark);
+                    },
+                  ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  // --- CHAPTER CHIPS FILTER ROW ---
+  Widget _buildChapterChipsFilter(List<dynamic> activeChapters, bool isDark) {
+    return Container(
+      width: double.infinity,
+      color: isDark ? AppColors.darkSurface : Colors.white,
+      padding: const EdgeInsets.symmetric(vertical: 8),
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.symmetric(horizontal: 12),
+        child: Row(
+          children: [
+            // All Chapters Chip
+            _buildFilterChip(
+              label: 'সকল অধ্যায় (${BnFormatter.toBn(_allAudios.where((a) => a.subjectId == _selectedSubject!['id']).length)})',
+              isSelected: _selectedChapterId == null,
+              onTap: () => setState(() => _selectedChapterId = null),
+              isDark: isDark,
+            ),
+            const SizedBox(width: 8),
+
+            // General / Subject-level Chip
+            _buildFilterChip(
+              label: 'সাধারণ অডিও',
+              isSelected: _selectedChapterId == 0,
+              onTap: () => setState(() => _selectedChapterId = 0),
+              isDark: isDark,
+            ),
+            const SizedBox(width: 8),
+
+            // Individual Chapter Chips
+            ...activeChapters.map((chap) {
+              final chapId = BnFormatter.parseInt(chap['id']);
+              final chapCount = _allAudios.where((a) => a.chapterId == chapId).length;
+              final numberStr = chap['number'] != null ? 'অধ্যায় ${chap['number']}' : '';
+              final headingStr = chap['heading']?.toString() ?? '';
+              final title = numberStr.isNotEmpty ? '$numberStr: $headingStr' : headingStr;
+
+              return Padding(
+                padding: const EdgeInsets.only(right: 8),
+                child: _buildFilterChip(
+                  label: '$title (${BnFormatter.toBn(chapCount)})',
+                  isSelected: _selectedChapterId == chapId,
+                  onTap: () => setState(() => _selectedChapterId = chapId),
+                  isDark: isDark,
+                ),
+              );
+            }),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildFilterChip({
+    required String label,
+    required bool isSelected,
+    required VoidCallback onTap,
+    required bool isDark,
+  }) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(20),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+        decoration: BoxDecoration(
+          color: isSelected
+              ? AppColors.primary
+              : (isDark ? const Color(0xFF0F172A) : Colors.grey.shade100),
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(
+            color: isSelected
+                ? AppColors.primary
+                : (isDark ? AppColors.darkCardBorder : Colors.grey.shade300),
+            width: 0.8,
+          ),
+        ),
+        child: Text(
+          label,
+          style: AppTheme.bnStyle(
+            fontSize: 11.5,
+            fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
+            color: isSelected ? Colors.white : (isDark ? Colors.white70 : Colors.black87),
+          ),
+        ),
+      ),
+    );
+  }
+
+  // --- UNLOCK CARD FOR FREEMIUM LIMIT ---
+  Widget _buildUnlockCard(bool isDark, int remainingCount) {
+    return Container(
+      margin: const EdgeInsets.only(top: 6, bottom: 20),
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          colors: isDark
+              ? [const Color(0xFF1E293B), const Color(0xFF0F172A)]
+              : [const Color(0xFFFEF3C7), const Color(0xFFFFFBEB)],
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+        ),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: const Color(0xFFD97706), width: 1.2),
+      ),
+      child: Column(
+        children: [
+          const Icon(Icons.workspace_premium_rounded, color: Color(0xFFD97706), size: 36),
+          const SizedBox(height: 8),
+          Text(
+            'আরও ${BnFormatter.toBn(remainingCount)}টি অডিও শুনতে প্যাকেজ সক্রিয় করুন',
+            style: AppTheme.bnStyle(fontSize: 14, fontWeight: FontWeight.bold, color: isDark ? Colors.amber.shade300 : const Color(0xFFB45309)),
+            textAlign: TextAlign.center,
+          ),
+          const SizedBox(height: 4),
+          Text(
+            'প্রথম ১৫টি অডিও সম্পূর্ণ ফ্রি। পরবর্তী সকল অডিও লেকচার শুনতে প্রিমিয়াম প্যাকেজ আনলক করুন।',
+            textAlign: TextAlign.center,
+            style: AppTheme.bnStyle(fontSize: 11.5, color: isDark ? Colors.white70 : Colors.black87),
+          ),
+          const SizedBox(height: 14),
+          ElevatedButton.icon(
+            onPressed: _showPackagesUnlockModal,
+            style: ElevatedButton.styleFrom(
+              backgroundColor: const Color(0xFFD97706),
+              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 9),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+            ),
+            icon: const Icon(Icons.lock_open_rounded, size: 16, color: Colors.white),
+            label: Text('প্রিমিয়াম প্যাকেজ আনলক করুন', style: AppTheme.bnStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Colors.white)),
+          ),
+        ],
+      ),
+    );
+  }
+
+  // --- MODERN GLASSMORPHIC COMPACT NARROW AUDIO CARD ---
+  Widget _buildAudioCard(AudioLectureModel audio, bool isDark) {
+    final downloadProvider = Provider.of<DownloadProvider>(context);
+    final audioTitleKey = 'অডিও_${audio.id}_${audio.title}';
+    final existingDownload = downloadProvider.findDownload(title: audioTitleKey, url: audio.fileUrl);
+
+    bool isDownloadedLocally = false;
+    bool needsUpdate = false;
+
+    if (existingDownload != null) {
+      if (kIsWeb) {
+        isDownloadedLocally = true;
+      } else {
+        try {
+          final file = File(existingDownload.localPath);
+          if (file.existsSync() && file.lengthSync() > 0) {
+            isDownloadedLocally = true;
+            if (existingDownload.fileSize > 0 && existingDownload.fileSize != audio.fileSize) {
+              needsUpdate = true;
+            }
+          }
+        } catch (_) {}
+      }
+    }
+
+    final isCurrentlyDownloading = downloadProvider.isDownloading && downloadProvider.currentDownloadingTitle == audioTitleKey;
+    final isPlayingThisAudio = _playingAudio?.id == audio.id;
+
+    return AnimatedContainer(
+      duration: const Duration(milliseconds: 250),
+      margin: const EdgeInsets.only(bottom: 8),
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: isPlayingThisAudio
+            ? (isDark
+                ? const Color(0xFF052E16).withValues(alpha: 0.85)
+                : const Color(0xFFECFDF5).withValues(alpha: 0.90))
+            : (isDark
+                ? const Color(0xFF1E293B).withValues(alpha: 0.65)
+                : Colors.white.withValues(alpha: 0.85)),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(
+          color: isPlayingThisAudio
+              ? const Color(0xFF059669)
+              : (isDark ? Colors.white.withValues(alpha: 0.12) : Colors.grey.shade300),
+          width: isPlayingThisAudio ? 1.2 : 0.8,
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: isDark ? 0.25 : 0.04),
+            blurRadius: 6,
+            offset: const Offset(0, 2),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          // SINGLE NARROW COMPACT HEADER ROW
+          Row(
+            children: [
+              // Glass Avatar Icon
+              Container(
+                width: 38,
+                height: 38,
+                decoration: BoxDecoration(
+                  color: isPlayingThisAudio
+                      ? const Color(0xFF059669).withValues(alpha: 0.18)
+                      : AppColors.primary.withValues(alpha: 0.12),
+                  shape: BoxShape.circle,
+                  border: Border.all(
+                    color: isPlayingThisAudio
+                        ? const Color(0xFF059669).withValues(alpha: 0.4)
+                        : AppColors.primary.withValues(alpha: 0.2),
+                  ),
+                ),
+                child: Icon(
+                  isPlayingThisAudio
+                      ? (_isPlaying ? Icons.graphic_eq_rounded : Icons.pause_rounded)
+                      : Icons.headphones_rounded,
+                  size: 19,
+                  color: isPlayingThisAudio ? const Color(0xFF059669) : AppColors.primary,
+                ),
+              ),
+              const SizedBox(width: 10),
+
+              // Title & Subtitle Info
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      audio.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: AppTheme.bnStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.bold,
+                        color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Row(
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
+                          decoration: BoxDecoration(
+                            color: AppColors.primary.withValues(alpha: 0.1),
+                            borderRadius: BorderRadius.circular(4),
+                          ),
+                          child: Text(
+                            audio.subjectName,
+                            style: AppTheme.bnStyle(fontSize: 9.5, fontWeight: FontWeight.bold, color: AppColors.primary),
+                          ),
+                        ),
+                        if (audio.chapterName != null && audio.chapterName!.isNotEmpty) ...[
+                          const SizedBox(width: 4),
+                          Expanded(
+                            child: Text(
+                              '• ${audio.chapterName!}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: AppTheme.bnStyle(fontSize: 10, color: Colors.grey.shade600),
+                            ),
+                          ),
+                        ],
+                        const SizedBox(width: 4),
+                        Text(
+                          BnFormatter.toBn(audio.formattedSize),
+                          style: AppTheme.bnStyle(fontSize: 10, color: Colors.grey),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+
+              // RIGHT SIDE GLASS ACTION BUTTONS
+              if (isCurrentlyDownloading) ...[
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: AppColors.primary.withValues(alpha: 0.12),
+                    borderRadius: BorderRadius.circular(16),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      SizedBox(
+                        width: 14,
+                        height: 14,
+                        child: CircularProgressIndicator(
+                          value: downloadProvider.downloadProgress > 0 ? downloadProvider.downloadProgress : null,
+                          strokeWidth: 2,
+                          color: AppColors.primary,
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      Text(
+                        '${(downloadProvider.downloadProgress * 100).toInt()}%',
+                        style: AppTheme.bnStyle(fontSize: 10.5, fontWeight: FontWeight.bold, color: AppColors.primary),
+                      ),
+                    ],
+                  ),
+                ),
+              ] else if (needsUpdate) ...[
+                IconButton(
+                  onPressed: () => _triggerDownload(audio, audioTitleKey),
+                  tooltip: 'আপডেট করুন',
+                  icon: const Icon(Icons.system_update_rounded, size: 20, color: Color(0xFFD97706)),
+                ),
+              ] else if (isDownloadedLocally) ...[
+                InkWell(
+                  onTap: () => _toggleAudioPlay(audio, existingDownload?.localPath ?? ''),
+                  borderRadius: BorderRadius.circular(20),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                    decoration: BoxDecoration(
+                      color: isPlayingThisAudio
+                          ? Colors.red.shade600
+                          : const Color(0xFF059669),
+                      borderRadius: BorderRadius.circular(20),
+                      boxShadow: [
+                        BoxShadow(
+                          color: (isPlayingThisAudio ? Colors.red : const Color(0xFF059669)).withValues(alpha: 0.3),
+                          blurRadius: 4,
+                          offset: const Offset(0, 2),
+                        ),
+                      ],
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          isPlayingThisAudio
+                              ? (_isPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded)
+                              : Icons.play_arrow_rounded,
+                          size: 15,
+                          color: Colors.white,
+                        ),
+                        const SizedBox(width: 3),
+                        Text(
+                          isPlayingThisAudio ? (_isPlaying ? 'পজ' : 'প্লে') : 'শুনুন',
+                          style: AppTheme.bnStyle(fontSize: 10.5, fontWeight: FontWeight.bold, color: Colors.white),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ] else ...[
+                IconButton(
+                  onPressed: () => _triggerDownload(audio, audioTitleKey),
+                  tooltip: 'ডাউনলোড করুন',
+                  style: IconButton.styleFrom(
+                    backgroundColor: AppColors.primary.withValues(alpha: 0.1),
+                    padding: const EdgeInsets.all(6),
+                  ),
+                  icon: Icon(Icons.download_rounded, size: 18, color: AppColors.primary),
+                ),
+              ],
+            ],
+          ),
+
+          // INLINE EXPANDED GLASS PLAYER DRAWER (ONLY ACTIVE FOR CURRENT PLAYING AUDIO)
+          if (isPlayingThisAudio) ...[
+            const SizedBox(height: 8),
+            Container(
+              padding: const EdgeInsets.fromLTRB(10, 8, 10, 6),
+              decoration: BoxDecoration(
+                color: isDark
+                    ? const Color(0xFF0F172A).withValues(alpha: 0.75)
+                    : const Color(0xFFF1F5F9).withValues(alpha: 0.90),
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: const Color(0xFF059669).withValues(alpha: 0.3)),
+              ),
+              child: Column(
+                children: [
+                  // Position & Duration Text
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text(
+                        _formatDuration(_position),
+                        style: AppTheme.bnStyle(fontSize: 10.5, fontWeight: FontWeight.bold, color: const Color(0xFF059669)),
+                      ),
+                      Text(
+                        _formatDuration(_duration),
+                        style: AppTheme.bnStyle(fontSize: 10.5, color: Colors.grey),
+                      ),
+                    ],
+                  ),
+
+                  // Smooth Glass Seek Slider
+                  SliderTheme(
+                    data: SliderTheme.of(context).copyWith(
+                      trackHeight: 2.5,
+                      thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 5),
+                      overlayShape: const RoundSliderOverlayShape(overlayRadius: 10),
+                    ),
+                    child: Slider(
+                      value: _position.inSeconds.toDouble().clamp(
+                            0.0,
+                            _duration.inSeconds.toDouble() > 0 ? _duration.inSeconds.toDouble() : 100.0,
+                          ),
+                      min: 0.0,
+                      max: _duration.inSeconds.toDouble() > 0 ? _duration.inSeconds.toDouble() : 100.0,
+                      activeColor: const Color(0xFF059669),
+                      inactiveColor: Colors.grey.withValues(alpha: 0.3),
+                      onChanged: (val) {
+                        _audioPlayer.seek(Duration(seconds: val.toInt()));
+                      },
+                    ),
+                  ),
+
+                  // Glass Controls Row
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      // -10s Seek
+                      IconButton(
+                        icon: const Icon(Icons.replay_10_rounded, size: 20),
+                        padding: EdgeInsets.zero,
+                        constraints: const BoxConstraints(),
+                        onPressed: () {
+                          final target = _position - const Duration(seconds: 10);
+                          _audioPlayer.seek(target < Duration.zero ? Duration.zero : target);
+                        },
+                      ),
+                      const SizedBox(width: 14),
+
+                      // Play / Pause Glass Circle
+                      CircleAvatar(
+                        radius: 16,
+                        backgroundColor: const Color(0xFF059669),
+                        child: IconButton(
+                          padding: EdgeInsets.zero,
+                          icon: Icon(_isPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded, color: Colors.white, size: 20),
+                          onPressed: () => _toggleAudioPlay(audio, existingDownload?.localPath ?? ''),
+                        ),
+                      ),
+                      const SizedBox(width: 14),
+
+                      // Stop Glass Circle
+                      CircleAvatar(
+                        radius: 16,
+                        backgroundColor: Colors.red.shade600,
+                        child: IconButton(
+                          padding: EdgeInsets.zero,
+                          icon: const Icon(Icons.stop_rounded, color: Colors.white, size: 18),
+                          onPressed: _stopAudio,
+                        ),
+                      ),
+                      const SizedBox(width: 14),
+
+                      // +10s Seek
+                      IconButton(
+                        icon: const Icon(Icons.forward_10_rounded, size: 20),
+                        padding: EdgeInsets.zero,
+                        constraints: const BoxConstraints(),
+                        onPressed: () {
+                          final target = _position + const Duration(seconds: 10);
+                          _audioPlayer.seek(target > _duration ? _duration : target);
+                        },
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  void _triggerDownload(AudioLectureModel audio, String titleKey) async {
+    final downloadProvider = Provider.of<DownloadProvider>(context, listen: false);
+
+    if (downloadProvider.isDownloading) {
+      AppDialog.showError(
+        context: context,
+        title: 'ডাউনলোড চলমান',
+        message: 'ইতিমধ্যে একটি ফাইল ডাউনলোড হচ্ছে। অনুগ্রহ করে অপেক্ষা করুন।',
+      );
+      return;
+    }
+
+    final success = await downloadProvider.startDownload(
+      url: audio.fileUrl,
+      title: titleKey,
+      fileType: 'audio',
+    );
+
+    if (success && mounted) {
+      AppDialog.showSuccess(
+        context: context,
+        title: 'ডাউনলোড সম্পন্ন',
+        message: 'অডিও লেকচারটি আপনার ডিভাইসে সেভ হয়েছে! এখন যেকোনো সময় অফলাইনে শুনতে পারবেন।',
+      );
+    }
+  }
+}

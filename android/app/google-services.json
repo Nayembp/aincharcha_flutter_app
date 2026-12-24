@@ -1,0 +1,48 @@
+{
+  "project_info": {
+    "project_number": "523855399421",
+    "project_id": "dostobd-a1d6d",
+    "storage_bucket": "dostobd-a1d6d.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:523855399421:android:a1a1d703256e8d19e17194",
+        "android_client_info": {
+          "package_name": "com.Ain.charcha"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBq5HFfPGq1TRUDKeifj4d2xxVHNBl4rgE"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:523855399421:android:7d49219b2e101569e17194",
+        "android_client_info": {
+          "package_name": "com.dostobd"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBq5HFfPGq1TRUDKeifj4d2xxVHNBl4rgE"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
