@@ -71,7 +71,10 @@ class _DynamicPageScreenState extends State<DynamicPageScreen> {
 
   Future<void> _fetchFromServer() async {
     try {
-      final res = await ApiClient.dio.get(ApiEndpoints.dynamicPage(widget.slug));
+      final res = await ApiClient.dio.get(
+        ApiEndpoints.dynamicPage(widget.slug),
+        queryParameters: {'refresh': '1', 't': DateTime.now().millisecondsSinceEpoch},
+      );
       if (res.data['success'] == true) {
         final pageData = res.data['page'] as Map<String, dynamic>;
         final title = pageData['title'] ?? widget.title;

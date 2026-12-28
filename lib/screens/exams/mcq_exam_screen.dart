@@ -474,10 +474,10 @@ class _McqExamScreenState extends State<McqExamScreen> with TickerProviderStateM
                               child: Text(
                                 q.question,
                                 style: AppTheme.bnStyle(
-                                  fontSize: 13,
+                                  fontSize: 16.0,
                                   fontWeight: FontWeight.bold,
                                   color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
-                                  height: 1.35,
+                                  height: 1.5,
                                 ),
                               ),
                             ),
@@ -601,7 +601,7 @@ class _McqExamScreenState extends State<McqExamScreen> with TickerProviderStateM
                       child: Text(
                         prefix,
                         style: AppTheme.bnStyle(
-                          fontSize: 10.5,
+                          fontSize: 12.5,
                           fontWeight: FontWeight.bold,
                           color: isSelected ? Colors.white : textColor,
                         ),
@@ -631,7 +631,7 @@ class _McqExamScreenState extends State<McqExamScreen> with TickerProviderStateM
                 child: Text(
                   optText,
                   style: AppTheme.bnStyle(
-                    fontSize: 12,
+                    fontSize: 15.0,
                     color: textColor,
                     fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
                   ),

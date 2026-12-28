@@ -25,6 +25,7 @@ class _WalletScreenState extends State<WalletScreen> {
   bool _isRefreshing = false;
   bool _isLoadingMore = false;
   double _balance = 0.0;
+  int? _lastSyncedTab;
   double _lockedBalance = 0.0;
   List<dynamic> _history = [];
   Map<String, dynamic>? _paymentSettings;
@@ -152,7 +153,7 @@ class _WalletScreenState extends State<WalletScreen> {
     } catch (_) {}
   }
 
-  void _showRechargeModal() {
+  Future<void> _showRechargeModal() async {
     if (ApiClient.isOffline) {
       AppDialog.showError(
         context: context,
@@ -161,6 +162,9 @@ class _WalletScreenState extends State<WalletScreen> {
       );
       return;
     }
+
+    await _fetchPaymentSettings();
+    if (!mounted) return;
 
     final amountCtrl = TextEditingController();
     final senderCtrl = TextEditingController();
@@ -175,6 +179,7 @@ class _WalletScreenState extends State<WalletScreen> {
     final bankAccount = (_paymentSettings?['payment_bank_account'] ?? '').toString().trim();
     final bankBranch = (_paymentSettings?['payment_bank_branch'] ?? '').toString().trim();
     final bankInfo = (_paymentSettings?['payment_bank'] ?? '').toString().trim();
+    final paymentInstructions = (_paymentSettings?['payment_instructions'] ?? '').toString().trim();
 
     final hasBank = bankAccount.isNotEmpty || bankInfo.isNotEmpty;
     final pureBankAcc = bankAccount.isNotEmpty ? bankAccount : bankInfo;
@@ -232,6 +237,37 @@ class _WalletScreenState extends State<WalletScreen> {
                     style: AppTheme.bnStyle(fontSize: 12, fontWeight: FontWeight.bold),
                   ),
                   const SizedBox(height: 6),
+
+                  if (paymentInstructions.isNotEmpty)
+                    Container(
+                      margin: const EdgeInsets.only(bottom: 8),
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(
+                        color: AppColors.primary.withValues(alpha: isDark ? 0.14 : 0.07),
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(
+                          color: AppColors.primary.withValues(alpha: 0.25),
+                          width: 0.8,
+                        ),
+                      ),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Icon(Icons.info_outline_rounded, size: 16, color: AppColors.primaryFor(isDark)),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              paymentInstructions,
+                              style: AppTheme.bnStyle(
+                                fontSize: 11.5,
+                                height: 1.45,
+                                color: isDark ? Colors.white.withValues(alpha: 0.9) : Colors.black87,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
 
                   if (bkashNo.isNotEmpty) _buildCopyNumberTile('বিকাশ', bkashNo, const Color(0xFFE2136E), isDark),
                   if (nagadNo.isNotEmpty) _buildCopyNumberTile('নগদ', nagadNo, const Color(0xFFF7931E), isDark),
@@ -466,6 +502,7 @@ class _WalletScreenState extends State<WalletScreen> {
   }
 
   Widget _buildCopyNumberTile(String method, String details, Color accentColor, bool isDark) {
+    final cleanNum = details.replaceAll(RegExp(r'\s*\([^)]*\)'), '').trim();
     return Container(
       margin: const EdgeInsets.only(bottom: 6),
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
@@ -496,29 +533,10 @@ class _WalletScreenState extends State<WalletScreen> {
               overflow: TextOverflow.ellipsis,
             ),
           ),
-          InkWell(
-            onTap: () {
-              final cleanNum = details.replaceAll(RegExp(r'\s*\([^)]*\)'), '').trim();
-              Clipboard.setData(ClipboardData(text: cleanNum));
-              ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(
-                  content: Text('$method নম্বর ($cleanNum) কপি করা হয়েছে'),
-                  duration: const Duration(seconds: 1),
-                  backgroundColor: accentColor,
-                ),
-              );
-            },
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-              decoration: BoxDecoration(
-                color: accentColor.withValues(alpha: 0.1),
-                borderRadius: BorderRadius.circular(4),
-              ),
-              child: Text(
-                'কপি',
-                style: AppTheme.bnStyle(fontSize: 10.5, fontWeight: FontWeight.bold, color: accentColor),
-              ),
-            ),
+          _CopyBadgeButton(
+            textToCopy: cleanNum,
+            accentColor: accentColor,
+            snackMessage: '$method নম্বর ($cleanNum) কপি করা হয়েছে',
           ),
         ],
       ),
@@ -534,13 +552,14 @@ class _WalletScreenState extends State<WalletScreen> {
   }) {
     return Container(
       margin: const EdgeInsets.only(bottom: 6),
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
       decoration: BoxDecoration(
         color: isDark ? const Color(0xFF0F172A) : const Color(0xFFF8FAFC),
         borderRadius: BorderRadius.circular(8),
         border: Border.all(color: accentColor.withValues(alpha: 0.3), width: 0.8),
       ),
       child: Row(
+        crossAxisAlignment: CrossAxisAlignment.center,
         children: [
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
@@ -565,49 +584,37 @@ class _WalletScreenState extends State<WalletScreen> {
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                 ),
+                const SizedBox(height: 2),
                 Row(
                   children: [
-                    Text('হিসাব নং: ', style: AppTheme.bnStyle(fontSize: 10, color: Colors.grey)),
-                    Text(
-                      accountNumber,
-                      style: AppTheme.bnStyle(fontSize: 11.5, fontWeight: FontWeight.bold, color: accentColor),
-                    ),
-                    if (branch.isNotEmpty)
-                      Expanded(
-                        child: Text(
-                          ' ($branch)',
-                          style: AppTheme.bnStyle(fontSize: 9.5, color: Colors.grey),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
+                    Text('হিসাব নং: ', style: AppTheme.bnStyle(fontSize: 10.5, color: Colors.grey)),
+                    Expanded(
+                      child: Text(
+                        accountNumber,
+                        style: AppTheme.bnStyle(fontSize: 11.5, fontWeight: FontWeight.bold, color: accentColor),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                       ),
+                    ),
                   ],
                 ),
+                if (branch.isNotEmpty) ...[
+                  const SizedBox(height: 2),
+                  Text(
+                    'শাখা / বিবরণ: $branch',
+                    style: AppTheme.bnStyle(fontSize: 10, color: isDark ? Colors.white60 : Colors.black54),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ],
               ],
             ),
           ),
-          InkWell(
-            onTap: () {
-              Clipboard.setData(ClipboardData(text: accountNumber));
-              ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(
-                  content: Text('ব্যাংক একাউন্ট নম্বর ($accountNumber) কপি করা হয়েছে'),
-                  duration: const Duration(seconds: 1),
-                  backgroundColor: accentColor,
-                ),
-              );
-            },
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-              decoration: BoxDecoration(
-                color: accentColor.withValues(alpha: 0.1),
-                borderRadius: BorderRadius.circular(4),
-              ),
-              child: Text(
-                'কপি',
-                style: AppTheme.bnStyle(fontSize: 10.5, fontWeight: FontWeight.bold, color: accentColor),
-              ),
-            ),
+          const SizedBox(width: 6),
+          _CopyBadgeButton(
+            textToCopy: accountNumber,
+            accentColor: accentColor,
+            snackMessage: 'ব্যাংক একাউন্ট নম্বর ($accountNumber) কপি করা হয়েছে',
           ),
         ],
       ),
@@ -638,7 +645,19 @@ class _WalletScreenState extends State<WalletScreen> {
   @override
   Widget build(BuildContext context) {
     final isDark = Provider.of<ThemeProvider>(context).isDarkMode;
-    final nav = Provider.of<ShellNavigationProvider>(context, listen: false);
+    final nav = Provider.of<ShellNavigationProvider>(context);
+    final auth = Provider.of<AuthProvider>(context);
+    if (auth.user != null && auth.user!.walletBalance != _balance && !_isLoading) {
+      _balance = auth.user!.walletBalance;
+    }
+    if (nav.currentTabIndex == 2 && _lastSyncedTab != 2) {
+      _lastSyncedTab = 2;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && !_isRefreshing) _fetchWalletData();
+      });
+    } else if (nav.currentTabIndex != 2) {
+      _lastSyncedTab = nav.currentTabIndex;
+    }
     final isOffline = ApiClient.isOffline;
 
     final content = RefreshIndicator(
@@ -1172,6 +1191,75 @@ class _WalletScreenState extends State<WalletScreen> {
               ),
             ),
           ),
+        ),
+      ),
+    );
+  }
+}
+
+class _CopyBadgeButton extends StatefulWidget {
+  final String textToCopy;
+  final Color accentColor;
+  final String snackMessage;
+
+  const _CopyBadgeButton({
+    required this.textToCopy,
+    required this.accentColor,
+    required this.snackMessage,
+  });
+
+  @override
+  State<_CopyBadgeButton> createState() => _CopyBadgeButtonState();
+}
+
+class _CopyBadgeButtonState extends State<_CopyBadgeButton> {
+  bool _copied = false;
+
+  Future<void> _handleCopy() async {
+    await Clipboard.setData(ClipboardData(text: widget.textToCopy));
+    if (!mounted) return;
+    setState(() => _copied = true);
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(widget.snackMessage),
+        duration: const Duration(seconds: 1),
+        backgroundColor: widget.accentColor,
+      ),
+    );
+    await Future.delayed(const Duration(seconds: 2));
+    if (mounted) {
+      setState(() => _copied = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final color = _copied ? const Color(0xFF059669) : widget.accentColor;
+    return InkWell(
+      onTap: _handleCopy,
+      borderRadius: BorderRadius.circular(4),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 200),
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+        decoration: BoxDecoration(
+          color: color.withValues(alpha: 0.12),
+          borderRadius: BorderRadius.circular(4),
+          border: Border.all(color: color.withValues(alpha: 0.3), width: 0.6),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              _copied ? Icons.check_rounded : Icons.copy_rounded,
+              size: 13,
+              color: color,
+            ),
+            const SizedBox(width: 4),
+            Text(
+              _copied ? 'কপিড!' : 'কপি',
+              style: AppTheme.bnStyle(fontSize: 10.5, fontWeight: FontWeight.bold, color: color),
+            ),
+          ],
         ),
       ),
     );

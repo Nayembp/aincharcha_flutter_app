@@ -35,7 +35,6 @@ class AppTopBar extends StatelessWidget implements PreferredSizeWidget {
     final nav = Provider.of<ShellNavigationProvider>(context, listen: false);
     final syncService = Provider.of<OfflineSyncService>(context);
     final user = authProvider.user;
-    final userName = user?.name ?? '';
 
     // Dynamic Sync Status Color
     final Color syncIconColor = syncService.isSyncing
@@ -170,34 +169,31 @@ class AppTopBar extends StatelessWidget implements PreferredSizeWidget {
                 color: isDark ? Colors.white : AppColors.lightTextPrimary,
               ),
             )
-          : Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Container(
-                  width: 28,
-                  height: 28,
-                  decoration: const BoxDecoration(
-                    color: Colors.white,
-                    shape: BoxShape.circle,
-                  ),
-                  padding: const EdgeInsets.all(2),
-                  child: ClipOval(
-                    child: Image.asset(
-                      'assets/images/logo.png',
+          : Builder(
+              builder: (_) {
+                final info = syncService.platformInfo;
+                final logoUrl = (isDark ? info['app_logo_dark'] : info['app_logo_light'])?.toString();
+                if (logoUrl != null && logoUrl.isNotEmpty) {
+                  return SizedBox(
+                    height: 38,
+                    child: AppNetworkImage(
+                      imageUrl: logoUrl,
                       fit: BoxFit.contain,
+                      width: 140,
+                      height: 38,
+                      placeholder: Image.asset('assets/images/logo.png', fit: BoxFit.contain),
+                      errorWidget: Image.asset('assets/images/logo.png', fit: BoxFit.contain),
                     ),
+                  );
+                }
+                return SizedBox(
+                  height: 36,
+                  child: Image.asset(
+                    'assets/images/logo.png',
+                    fit: BoxFit.contain,
                   ),
-                ),
-                const SizedBox(width: 7),
-                Text(
-                  'আইনচর্চা',
-                  style: AppTheme.bnStyle(
-                    fontWeight: FontWeight.bold,
-                    fontSize: 17,
-                    color: isDark ? Colors.white : AppColors.lightTextPrimary,
-                  ),
-                ),
-              ],
+                );
+              },
             ),
       actions: actions ??
           [
@@ -288,23 +284,34 @@ class AppTopBar extends StatelessWidget implements PreferredSizeWidget {
                       width: 1.2,
                     ),
                   ),
-                  child: CircleAvatar(
-                    radius: 13,
-                    backgroundColor: AppColors.primary.withValues(alpha: 0.15),
-                    backgroundImage: (user?.imageUrl != null && user!.imageUrl!.isNotEmpty)
-                        ? AppNetworkImage.provider(user.imageUrl)
-                        : null,
-                    child: (user?.imageUrl == null || user!.imageUrl!.isEmpty)
-                        ? Text(
-                            userName.isNotEmpty ? userName[0].toUpperCase() : 'আ',
-                            style: AppTheme.bnStyle(
-                              fontSize: 11,
-                              fontWeight: FontWeight.bold,
-                              color: AppColors.primary,
-                            ),
-                          )
-                        : null,
-                  ),
+                  child: (user?.imageUrl != null &&
+                          user!.imageUrl!.isNotEmpty &&
+                          !user.imageUrl!.contains('avatar/user-profile.png'))
+                      ? AppNetworkImage(
+                          imageUrl: user.imageUrl,
+                          width: 26,
+                          height: 26,
+                          isCircle: true,
+                          placeholder: CircleAvatar(
+                            radius: 13,
+                            backgroundColor: AppColors.primary.withValues(alpha: 0.14),
+                            child: Icon(Icons.person_rounded, size: 17, color: AppColors.primary),
+                          ),
+                          errorWidget: CircleAvatar(
+                            radius: 13,
+                            backgroundColor: AppColors.primary.withValues(alpha: 0.14),
+                            child: Icon(Icons.person_rounded, size: 17, color: AppColors.primary),
+                          ),
+                        )
+                      : CircleAvatar(
+                          radius: 13,
+                          backgroundColor: AppColors.primary.withValues(alpha: 0.14),
+                          child: Icon(
+                            Icons.person_rounded,
+                            size: 17,
+                            color: AppColors.primary,
+                          ),
+                        ),
                 ),
               ),
             ),

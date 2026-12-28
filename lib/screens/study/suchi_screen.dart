@@ -13,6 +13,12 @@ import '../../core/services/offline_sync_service.dart';
 import '../../core/utils/bn_formatter.dart';
 import '../../core/widgets/app_html_view.dart';
 import '../../core/widgets/app_empty_state.dart';
+import '../../core/widgets/category_progress_bar.dart';
+import '../../core/widgets/highlightable_text_view.dart';
+import '../../core/widgets/packages_unlock_card.dart';
+import '../../core/widgets/study_action_row.dart';
+import '../../core/widgets/voice_search_field.dart';
+import '../../providers/auth_provider.dart';
 import '../../providers/download_provider.dart';
 import '../../providers/shell_navigation_provider.dart';
 import '../../providers/theme_provider.dart';
@@ -30,21 +36,21 @@ class _SuchiScreenState extends State<SuchiScreen> {
   static final Map<int, List<dynamic>> _cachedSubjectClauses = {};
 
   Map<String, dynamic>? _selectedSubject;
-  int? _selectedChapterId;
   String _topicSearch = '';
   String _clauseSearch = '';
+  bool _showFavoritesOnly = false;
+  bool _highlightMode = false;
   final _searchController = TextEditingController();
+  final _topicSearchController = TextEditingController();
   final ScrollController _scrollController = ScrollController();
 
   bool _isLoadingLive = false;
   List<dynamic> _liveClauses = [];
   int? _expandedClauseId;
-  int _visibleCount = 35;
 
   @override
   void initState() {
     super.initState();
-    _scrollController.addListener(_onScroll);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final syncService = Provider.of<OfflineSyncService>(context, listen: false);
       syncService.refreshSubjectsLive();
@@ -61,16 +67,6 @@ class _SuchiScreenState extends State<SuchiScreen> {
         }
       }
     });
-  }
-
-  void _onScroll() {
-    if (_scrollController.position.pixels >= _scrollController.position.maxScrollExtent - 250) {
-      if (mounted) {
-        setState(() {
-          _visibleCount += 35;
-        });
-      }
-    }
   }
 
   @override
@@ -107,12 +103,10 @@ class _SuchiScreenState extends State<SuchiScreen> {
     if (mounted) {
       setState(() {
         _selectedSubject = subject;
-        _selectedChapterId = null;
         _clauseSearch = '';
         _searchController.clear();
         _liveClauses = initialClauses;
         _expandedClauseId = null;
-        _visibleCount = 35;
         _isLoadingLive = initialClauses.isEmpty;
       });
     }
@@ -176,48 +170,6 @@ class _SuchiScreenState extends State<SuchiScreen> {
       Color(0xFFDC2626),
     ];
     return colors[index % colors.length];
-  }
-
-  Widget _buildChapterPill({
-    required String title,
-    required bool isSelected,
-    required VoidCallback onTap,
-    required bool isDark,
-  }) {
-    return Padding(
-      padding: const EdgeInsets.only(right: 6),
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(16),
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
-          decoration: BoxDecoration(
-            color: isSelected
-                ? AppColors.primaryFor(isDark)
-                : (isDark ? const Color(0xFF1E293B) : const Color(0xFFF1F5F9)),
-            borderRadius: BorderRadius.circular(16),
-            border: Border.all(
-              color: isSelected
-                  ? AppColors.primaryFor(isDark)
-                  : (isDark ? AppColors.darkCardBorder : AppColors.lightCardBorder),
-              width: 0.8,
-            ),
-          ),
-          child: Center(
-            child: Text(
-              title,
-              style: AppTheme.bnStyle(
-                fontSize: 10.5,
-                fontWeight: isSelected ? FontWeight.bold : FontWeight.w500,
-                color: isSelected
-                    ? Colors.white
-                    : (isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary),
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
   }
 
   // Audio Lecture Card with Local Caching & Playback
@@ -299,12 +251,27 @@ class _SuchiScreenState extends State<SuchiScreen> {
           const SizedBox(width: 6),
 
           if (isDownloaded) ...[
-            IconButton(
-              icon: const Icon(Icons.play_circle_fill_rounded, color: Color(0xFF059669), size: 30),
-              tooltip: 'প্লে করুন',
-              onPressed: () {
-                downloadProvider.openFile(matchingDownloads.first);
-              },
+            InkWell(
+              onTap: () => downloadProvider.openFile(matchingDownloads.first),
+              borderRadius: BorderRadius.circular(20),
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                decoration: BoxDecoration(
+                  color: const Color(0xFF059669),
+                  borderRadius: BorderRadius.circular(20),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(Icons.play_arrow_rounded, size: 15, color: Colors.white),
+                    const SizedBox(width: 3),
+                    Text(
+                      'শুনুন',
+                      style: AppTheme.bnStyle(fontSize: 10.5, fontWeight: FontWeight.bold, color: Colors.white),
+                    ),
+                  ],
+                ),
+              ),
             ),
             IconButton(
               icon: const Icon(Icons.delete_outline_rounded, color: Colors.grey, size: 18),
@@ -313,45 +280,71 @@ class _SuchiScreenState extends State<SuchiScreen> {
                 downloadProvider.deleteItem(matchingDownloads.first);
               },
             ),
-          ] else ...[
-            if (downloadProvider.isDownloading && downloadProvider.currentDownloadingTitle == audioTitle)
-              const SizedBox(
-                width: 24,
-                height: 24,
-                child: CircularProgressIndicator(strokeWidth: 2, color: Color(0xFF059669)),
-              )
-            else
-              ElevatedButton.icon(
-                onPressed: () async {
-                  if (kIsWeb) {
-                    final uri = Uri.parse(audioUrl);
-                    if (await canLaunchUrl(uri)) {
-                      await launchUrl(uri);
-                    }
-                  } else {
-                    final ok = await downloadProvider.startDownload(
-                      url: audioUrl,
-                      title: audioTitle,
-                      fileType: 'mp3',
-                    );
-                    if (ok && context.mounted) {
-                      final updated = downloadProvider.downloads.firstWhere((x) => x.title == audioTitle);
-                      downloadProvider.openFile(updated);
-                    }
-                  }
-                },
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: const Color(0xFF059669),
-                  foregroundColor: Colors.white,
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                ),
-                icon: const Icon(Icons.play_arrow_rounded, size: 16),
-                label: Text(
-                  'শুনুন',
-                  style: AppTheme.bnStyle(fontSize: 11, fontWeight: FontWeight.bold),
-                ),
+          ] else if (downloadProvider.isDownloading && downloadProvider.currentDownloadingTitle == audioTitle) ...[
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+              decoration: BoxDecoration(
+                color: AppColors.primary.withValues(alpha: 0.12),
+                borderRadius: BorderRadius.circular(16),
               ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  SizedBox(
+                    width: 14,
+                    height: 14,
+                    child: CircularProgressIndicator(
+                      value: downloadProvider.downloadProgress > 0 ? downloadProvider.downloadProgress : null,
+                      strokeWidth: 2,
+                      color: AppColors.primary,
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  Text(
+                    '${(downloadProvider.downloadProgress * 100).toInt()}%',
+                    style: AppTheme.bnStyle(fontSize: 10.5, fontWeight: FontWeight.bold, color: AppColors.primary),
+                  ),
+                ],
+              ),
+            ),
+          ] else if (downloadProvider.isQueued(audioTitle)) ...[
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 6),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Icon(Icons.hourglass_top_rounded, size: 15, color: Colors.amber),
+                  const SizedBox(width: 3),
+                  Text(
+                    'কিউতে',
+                    style: AppTheme.bnStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Colors.amber.shade700),
+                  ),
+                ],
+              ),
+            ),
+          ] else ...[
+            IconButton(
+              onPressed: () async {
+                if (kIsWeb) {
+                  final uri = Uri.parse(audioUrl);
+                  if (await canLaunchUrl(uri)) {
+                    await launchUrl(uri);
+                  }
+                } else {
+                  downloadProvider.startDownload(
+                    url: audioUrl,
+                    title: audioTitle,
+                    fileType: 'mp3',
+                  );
+                }
+              },
+              tooltip: 'ডাউনলোড করুন',
+              style: IconButton.styleFrom(
+                backgroundColor: AppColors.primary.withValues(alpha: 0.1),
+                padding: const EdgeInsets.all(6),
+              ),
+              icon: Icon(Icons.download_rounded, size: 18, color: AppColors.primary),
+            ),
           ],
         ],
       ),
@@ -364,9 +357,21 @@ class _SuchiScreenState extends State<SuchiScreen> {
     final isDark = Provider.of<ThemeProvider>(context).isDarkMode;
     final nav = Provider.of<ShellNavigationProvider>(context, listen: false);
 
-    // Sync local state to global provider so main_shell doesn't intercept the back button
+    // Sync local state to global provider so Back returns to category list before exiting module
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      nav.setLocalSubPageActive(_selectedSubject != null);
+      if (!mounted) return;
+      if (_selectedSubject != null && widget.initialSubjectId == null) {
+        nav.setLocalBackHandler(() {
+          if (mounted) {
+            setState(() {
+              _selectedSubject = null;
+              _expandedClauseId = null;
+            });
+          }
+        });
+      } else {
+        nav.setLocalBackHandler(null);
+      }
     });
 
     return PopScope(
@@ -417,22 +422,11 @@ class _SuchiScreenState extends State<SuchiScreen> {
         padding: const EdgeInsets.fromLTRB(12, 10, 12, 80),
         children: [
           // Search Box
-          Container(
-            height: 38,
-            decoration: BoxDecoration(
-              color: isDark ? const Color(0xFF1E293B) : const Color(0xFFF1F5F9),
-              borderRadius: BorderRadius.circular(10),
-            ),
-            child: TextField(
-              decoration: InputDecoration(
-                hintText: 'আইনের বিষয় খুঁজুন...',
-                hintStyle: AppTheme.bnStyle(fontSize: 12, color: Colors.grey),
-                prefixIcon: const Icon(Icons.search_rounded, size: 18, color: Colors.grey),
-                border: InputBorder.none,
-                contentPadding: const EdgeInsets.symmetric(vertical: 8),
-              ),
-              onChanged: (val) => setState(() => _topicSearch = val.trim()),
-            ),
+          VoiceSearchField(
+            controller: _topicSearchController,
+            hintText: 'আইনের বিষয় খুঁজুন...',
+            isDark: isDark,
+            onChanged: (val) => setState(() => _topicSearch = val),
           ),
           const SizedBox(height: 10),
 
@@ -552,6 +546,19 @@ class _SuchiScreenState extends State<SuchiScreen> {
                                   style: AppTheme.bnStyle(fontSize: 10, fontWeight: FontWeight.bold, color: color),
                                 ),
                               ),
+                              Builder(
+                                builder: (_) {
+                                  final subjId = BnFormatter.parseInt(s['id']);
+                                  final subjClauses = syncService.clauses.where((c) => BnFormatter.parseInt(c['topic_id']) == subjId);
+                                  final readCnt = subjClauses.where((c) => syncService.isRead('clause', BnFormatter.parseInt(c['id']))).length;
+                                  return CategoryProgressBar(
+                                    readCount: readCnt,
+                                    totalCount: count,
+                                    accentColor: color,
+                                    isDark: isDark,
+                                  );
+                                },
+                              ),
                             ],
                           ),
                         ),
@@ -578,9 +585,9 @@ class _SuchiScreenState extends State<SuchiScreen> {
         ? _liveClauses
         : syncService.getClausesBySubject(subjectId: subjectId);
 
-    // Filter by Chapter and Search
+    // Filter by Favorites and Search
     final filteredClauses = sourceList.where((c) {
-      if (_selectedChapterId != null && c['chapter_id'] != _selectedChapterId) {
+      if (_showFavoritesOnly && !syncService.isLocalFavorite('clause', BnFormatter.parseInt(c['id']))) {
         return false;
       }
       if (_clauseSearch.isEmpty) return true;
@@ -591,10 +598,18 @@ class _SuchiScreenState extends State<SuchiScreen> {
       return clauseNum.contains(q) || brief.contains(q) || desc.contains(q);
     }).toList();
 
-    // Scroll Chunking
-    final int previewLimit = _visibleCount;
-    final displayClauses = filteredClauses.take(previewLimit).toList();
-    final bool hasMore = _visibleCount < filteredClauses.length;
+    // Dynamic Free/Paid Limit from Admin Settings
+    final authUser = Provider.of<AuthProvider>(context, listen: false).user;
+    final bool isPremiumEnforced = authUser?.appPremiumEnforced ?? true;
+    final suchiCfg = syncService.platformInfo['module_limits']?['suchi'];
+    final bool isSuchiPaid = (suchiCfg is Map) ? (suchiCfg['is_paid'] == true) : false;
+    final int suchiFreeLimit = (suchiCfg is Map) ? (int.tryParse(suchiCfg['free_limit']?.toString() ?? '') ?? 15) : 15;
+    final bool hasFullAccess = !isPremiumEnforced || !isSuchiPaid || (authUser?.hasActivePlan == true);
+
+    // Free/Paid preview limit (when paid access is active, group all clauses by chapter immediately
+    // so collapsed ExpansionTiles never get cut off by scroll chunking)
+    final displayClauses = hasFullAccess ? filteredClauses : filteredClauses.take(suchiFreeLimit).toList();
+    final bool showUnlockCard = !hasFullAccess && (filteredClauses.length > suchiFreeLimit);
 
     return Stack(
       children: [
@@ -643,6 +658,33 @@ class _SuchiScreenState extends State<SuchiScreen> {
                           overflow: TextOverflow.ellipsis,
                         ),
                       ),
+                      const SizedBox(width: 6),
+                      FavoriteFilterButton(
+                        showFavoritesOnly: _showFavoritesOnly,
+                        onToggle: () => setState(() => _showFavoritesOnly = !_showFavoritesOnly),
+                      ),
+                      const SizedBox(width: 4),
+                      InkWell(
+                        onTap: () => setState(() => _highlightMode = !_highlightMode),
+                        borderRadius: BorderRadius.circular(16),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                          decoration: BoxDecoration(
+                            color: _highlightMode ? Colors.amber.withValues(alpha: 0.28) : Colors.grey.withValues(alpha: 0.12),
+                            borderRadius: BorderRadius.circular(16),
+                            border: Border.all(
+                              color: _highlightMode ? Colors.amber.shade700 : Colors.grey.withValues(alpha: 0.3),
+                              width: 0.8,
+                            ),
+                          ),
+                          child: Icon(
+                            Icons.border_color_rounded,
+                            size: 14,
+                            color: _highlightMode ? Colors.amber.shade900 : Colors.grey,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 6),
                       Container(
                         padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2.5),
                         decoration: BoxDecoration(
@@ -659,55 +701,12 @@ class _SuchiScreenState extends State<SuchiScreen> {
                   const SizedBox(height: 6),
 
                   // Search Box
-                  Container(
-                    height: 34,
-                    decoration: BoxDecoration(
-                      color: isDark ? const Color(0xFF1E293B) : const Color(0xFFF1F5F9),
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                    child: TextField(
-                      controller: _searchController,
-                      decoration: InputDecoration(
-                        hintText: 'ধারা নম্বর বা বিষয়বস্তু দিয়ে খুঁজুন...',
-                        hintStyle: AppTheme.bnStyle(fontSize: 11, color: Colors.grey),
-                        prefixIcon: const Icon(Icons.search_rounded, size: 16, color: Colors.grey),
-                        border: InputBorder.none,
-                        contentPadding: const EdgeInsets.symmetric(vertical: 7),
-                      ),
-                      onChanged: (val) => setState(() => _clauseSearch = val.trim()),
-                    ),
+                  VoiceSearchField(
+                    controller: _searchController,
+                    hintText: 'ধারা নম্বর বা বিষয়বস্তু দিয়ে খুঁজুন...',
+                    isDark: isDark,
+                    onChanged: (val) => setState(() => _clauseSearch = val),
                   ),
-
-                  // Chapter Filter Pills
-                  if (chapters.isNotEmpty) ...[
-                    const SizedBox(height: 6),
-                    SizedBox(
-                      height: 28,
-                      child: ListView(
-                        scrollDirection: Axis.horizontal,
-                        children: [
-                          _buildChapterPill(
-                            title: 'সকল অধ্যায়',
-                            isSelected: _selectedChapterId == null,
-                            onTap: () => setState(() => _selectedChapterId = null),
-                            isDark: isDark,
-                          ),
-                          ...chapters.map((ch) {
-                            final chId = BnFormatter.parseInt(ch['id']);
-                            final chNum = ch['number'] ?? 'অধ্যায়';
-                            final chHeading = ch['heading'] ?? '';
-                            final title = chHeading.isNotEmpty ? '$chNum: $chHeading' : chNum;
-                            return _buildChapterPill(
-                              title: title,
-                              isSelected: _selectedChapterId == chId,
-                              onTap: () => setState(() => _selectedChapterId = chId),
-                              isDark: isDark,
-                            );
-                          }),
-                        ],
-                      ),
-                    ),
-                  ],
                 ],
               ),
             ),
@@ -734,37 +733,112 @@ class _SuchiScreenState extends State<SuchiScreen> {
                             defaultMessage: 'এই বিষয়ের অধীনে কোনো ধারা পাওয়া যায়নি।',
                             onRetry: _selectedSubject != null ? () => _fetchLiveClauses(_selectedSubject!['id']) : null,
                           )
-                        : ListView.builder(
-                            controller: _scrollController,
-                            padding: const EdgeInsets.fromLTRB(12, 10, 12, 80),
-                            itemCount: displayClauses.length + (hasMore ? 1 : 0),
-                            itemBuilder: (ctx, i) {
-                              if (i >= displayClauses.length) {
-                                return const Center(
-                                  child: Padding(
-                                    padding: EdgeInsets.symmetric(vertical: 14),
-                                    child: SizedBox(
-                                      width: 20,
-                                      height: 20,
-                                      child: CircularProgressIndicator(strokeWidth: 2),
-                                    ),
-                                  ),
-                                );
+                        : Builder(
+                            builder: (_) {
+                              final Map<int, String> chapterNames = {};
+                              for (final ch in chapters) {
+                                final chId = BnFormatter.parseInt(ch['id']);
+                                final chNum = (ch['number'] ?? '').toString().trim();
+                                final chHeading = (ch['heading'] ?? ch['name'] ?? ch['title'] ?? '').toString().trim();
+                                chapterNames[chId] = chNum.isNotEmpty && chHeading.isNotEmpty
+                                    ? '$chNum: $chHeading'
+                                    : (chHeading.isNotEmpty ? chHeading : (chNum.isNotEmpty ? chNum : 'অধ্যায়'));
                               }
 
-                              final c = displayClauses[i];
-                              final id = BnFormatter.parseInt(c['id']);
-                              // Clean up if API sends "ধারা ১" instead of just "১"
-                              final rawClauseNum = c['clause']?.toString() ?? '${i + 1}';
-                              final clauseNum = rawClauseNum.replaceAll(RegExp(r'ধারা\s*-?\s*'), '').trim();
+                              final Map<String, List<dynamic>> grouped = {};
+                              for (final c in displayClauses) {
+                                final chId = BnFormatter.parseInt(c['chapter_id']);
+                                final chTitle = chapterNames[chId] ?? 'সাধারণ অধ্যায় / বিষয়াবলি';
+                                grouped.putIfAbsent(chTitle, () => []).add(c);
+                              }
 
-                              final brief = c['brief']?.toString().trim() ?? '';
-                              final description = c['description']?.toString().trim() ?? '';
-                              final audioUrl = c['audio_url'] as String?;
-                              final isExpanded = _expandedClauseId == id;
-                              final isLoved = syncService.isClauseLoved(id);
+                              final groupKeys = grouped.keys.toList();
+                              return ListView.builder(
+                                controller: _scrollController,
+                                padding: const EdgeInsets.fromLTRB(12, 10, 12, 80),
+                                itemCount: groupKeys.length + (showUnlockCard ? 1 : 0),
+                                itemBuilder: (ctx, chIndex) {
+                                  if (chIndex == groupKeys.length && showUnlockCard) {
+                                    return PackagesUnlockCard(
+                                      title: 'আরও ${BnFormatter.toBnNumber(filteredClauses.length - suchiFreeLimit)}টি ধারা পড়তে প্যাকেজ সক্রিয় করুন',
+                                      subtitle: 'ফ্রি প্রিভিউ হিসেবে প্রথম ${BnFormatter.toBnNumber(suchiFreeLimit)}টি ধারা উন্মুক্ত রয়েছে। পূর্ণাঙ্গ সূচি পড়তে প্যাকেজ কিনুন।',
+                                      accentColor: AppColors.primaryFor(isDark),
+                                      isDark: isDark,
+                                    );
+                                  }
 
-                              return Card(
+                                  final chTitle = groupKeys[chIndex];
+                                  final chClauses = grouped[chTitle]!;
+
+                                  return Container(
+                                    margin: const EdgeInsets.only(bottom: 8),
+                                    decoration: BoxDecoration(
+                                      color: isDark ? AppColors.darkSurface : Colors.white,
+                                      borderRadius: BorderRadius.circular(10),
+                                      border: Border.all(
+                                        color: isDark ? AppColors.darkCardBorder : AppColors.lightCardBorder,
+                                        width: 0.8,
+                                      ),
+                                    ),
+                                    child: Theme(
+                                      data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
+                                      child: ExpansionTile(
+                                        initiallyExpanded: _clauseSearch.isNotEmpty || _showFavoritesOnly,
+                                        tilePadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
+                                        childrenPadding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
+                                        leading: Icon(Icons.folder_outlined, size: 18, color: AppColors.primaryFor(isDark)),
+                                        title: Text(
+                                          chTitle,
+                                          style: AppTheme.bnStyle(
+                                            fontSize: 13.5,
+                                            fontWeight: FontWeight.bold,
+                                            color: AppColors.primaryFor(isDark),
+                                          ),
+                                        ),
+                                        trailing: Container(
+                                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                                          decoration: BoxDecoration(
+                                            color: AppColors.primaryFor(isDark).withValues(alpha: 0.10),
+                                            borderRadius: BorderRadius.circular(12),
+                                          ),
+                                          child: Text(
+                                            '${BnFormatter.toBn(chClauses.length)} টি',
+                                            style: AppTheme.bnStyle(
+                                              fontSize: 11,
+                                              fontWeight: FontWeight.bold,
+                                              color: AppColors.primaryFor(isDark),
+                                            ),
+                                          ),
+                                        ),
+                                        children: chClauses.asMap().entries.map((entry) {
+                                          return _buildClauseCard(entry.value, entry.key + 1, isDark, syncService);
+                                        }).toList(),
+                                      ),
+                                    ),
+                                  );
+                                },
+                              );
+                            },
+                          ),
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget _buildClauseCard(dynamic c, int serial, bool isDark, OfflineSyncService syncService) {
+    final id = BnFormatter.parseInt(c['id']);
+    final rawClauseNum = c['clause']?.toString() ?? '$serial';
+    final clauseNum = rawClauseNum.replaceAll(RegExp(r'ধারা\s*-?\s*'), '').trim();
+    final brief = c['brief']?.toString().trim() ?? '';
+    final description = c['description']?.toString().trim() ?? '';
+    final audioUrl = c['audio_url'] as String?;
+    final isExpanded = _expandedClauseId == id;
+    final isLoved = syncService.isClauseLoved(id);
+
+    return Card(
                                 margin: const EdgeInsets.only(bottom: 6),
                                 elevation: 0,
                                 shape: RoundedRectangleBorder(
@@ -800,7 +874,7 @@ class _SuchiScreenState extends State<SuchiScreen> {
                                                 'ধারা ${BnFormatter.toBnNumber(clauseNum)}',
                                                 style: AppTheme.bnStyle(
                                                   fontWeight: FontWeight.bold,
-                                                  fontSize: 11.5,
+                                                  fontSize: 13.0,
                                                   color: AppColors.primaryFor(isDark),
                                                 ),
                                               ),
@@ -812,7 +886,7 @@ class _SuchiScreenState extends State<SuchiScreen> {
                                                 brief.isNotEmpty ? brief : 'ধারা ${BnFormatter.toBnNumber(clauseNum)} এর বিবরণ',
                                                 style: AppTheme.bnStyle(
                                                   fontWeight: FontWeight.bold,
-                                                  fontSize: 12.5,
+                                                  fontSize: 15.0,
                                                   color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
                                                 ),
                                                 maxLines: isExpanded ? null : 2,
@@ -867,17 +941,78 @@ class _SuchiScreenState extends State<SuchiScreen> {
                                                       const SizedBox(height: 10),
                                                     ],
 
-                                                    if (description.isNotEmpty)
-                                                      AppHtmlView(
+                                                    if (description.isNotEmpty) ...[
+                                                      HighlightableTextView(
+                                                        moduleKey: 'clause',
+                                                        itemId: id,
                                                         html: description,
-                                                        fontSize: 13,
+                                                        fontSize: 16.0,
                                                         isDark: isDark,
-                                                      )
-                                                    else
+                                                        highlightMode: _highlightMode,
+                                                      ),
+                                                      Builder(
+                                                        builder: (_) {
+                                                          final plain = description.replaceAll(RegExp(r'<[^>]*>'), ' ');
+                                                          final refs = RegExp(
+                                                            r'(?:দণ্ডবিধি|ফৌজদারি কার্যবিধি|সাক্ষ্য আইন|পিআরবি|পুলিশ প্রবিধান|পুলিশ আইন|শিশু আইন|নারী ও শিশু|মাদকদ্রব্য|অস্ত্র আইন)[^।।\n]{0,60}(?:ধারা|বিধি)',
+                                                          ).allMatches(plain).map((m) => m.group(0)!.trim()).toSet().take(4).toList();
+                                                          if (refs.isEmpty) return const SizedBox.shrink();
+                                                          return Container(
+                                                            margin: const EdgeInsets.only(top: 10),
+                                                            padding: const EdgeInsets.all(10),
+                                                            decoration: BoxDecoration(
+                                                              color: isDark ? const Color(0xFF1E293B) : const Color(0xFFECFDF5),
+                                                              borderRadius: BorderRadius.circular(10),
+                                                              border: Border.all(color: const Color(0xFF059669).withValues(alpha: 0.35)),
+                                                            ),
+                                                            child: Column(
+                                                              crossAxisAlignment: CrossAxisAlignment.start,
+                                                              children: [
+                                                                Text(
+                                                                  'সংশ্লিষ্ট অন্যান্য আইনের ধারা (ক্লিক করে দেখুন):',
+                                                                  style: AppTheme.bnStyle(fontSize: 12, fontWeight: FontWeight.bold, color: const Color(0xFF059669)),
+                                                                ),
+                                                                const SizedBox(height: 6),
+                                                                ...refs.map((r) => InkWell(
+                                                                      onTap: () => _showReferencePopup(context, r, syncService, isDark),
+                                                                      borderRadius: BorderRadius.circular(6),
+                                                                      child: Padding(
+                                                                        padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 4),
+                                                                        child: Row(
+                                                                          children: [
+                                                                            const Icon(Icons.visibility_rounded, size: 15, color: Color(0xFF059669)),
+                                                                            const SizedBox(width: 6),
+                                                                            Expanded(
+                                                                              child: Text(
+                                                                                r,
+                                                                                style: AppTheme.bnStyle(
+                                                                                  fontSize: 14.5,
+                                                                                  fontWeight: FontWeight.w600,
+                                                                                  color: const Color(0xFF047857),
+                                                                                ),
+                                                                              ),
+                                                                            ),
+                                                                          ],
+                                                                        ),
+                                                                      ),
+                                                                    )),
+                                                              ],
+                                                            ),
+                                                          );
+                                                        },
+                                                      ),
+                                                    ] else
                                                       Text(
                                                         'এই ধারার পূর্ণাঙ্গ ব্যাখ্যা শীঘ্রই যুক্ত হবে।',
-                                                        style: AppTheme.bnStyle(fontSize: 12, color: Colors.grey),
+                                                        style: AppTheme.bnStyle(fontSize: 13, color: Colors.grey),
                                                       ),
+                                                    const SizedBox(height: 10),
+                                                    StudyActionRow(
+                                                      moduleKey: 'clause',
+                                                      reportType: 'clause',
+                                                      itemId: id,
+                                                      itemTitle: 'ধারা $clauseNum: $brief',
+                                                    ),
                                                   ],
                                                 )
                                               : const SizedBox.shrink(),
@@ -886,14 +1021,49 @@ class _SuchiScreenState extends State<SuchiScreen> {
                                     ),
                                   ),
                                 ),
-                              );
-                            },
-                          ),
-              ),
-            ),
-          ],
+                                );
+  }
+
+  void _showReferencePopup(BuildContext context, String refText, OfflineSyncService syncService, bool isDark) {
+    final numMatch = RegExp(r'[০-৯0-9]+(?:\([০-৯0-9ক-হ]+\)|-[ক-হ])?').firstMatch(refText);
+    final secNum = numMatch?.group(0) ?? '';
+    dynamic matched;
+    if (secNum.isNotEmpty) {
+      for (final c in syncService.clauses) {
+        final cl = (c['clause'] ?? '').toString();
+        if (cl.contains(secNum)) {
+          matched = c;
+          break;
+        }
+      }
+    }
+
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(
+          matched != null ? '${matched['clause'] ?? ''} — ${matched['brief'] ?? ''}' : refText,
+          style: AppTheme.bnStyle(fontSize: 14.5, fontWeight: FontWeight.bold),
         ),
-      ],
+        content: SingleChildScrollView(
+          child: matched != null
+              ? AppHtmlView(
+                  html: (matched['description'] ?? '').toString(),
+                  isDark: isDark,
+                  fontSize: 15.5,
+                )
+              : Text(
+                  'রেফারেন্স: $refText',
+                  style: AppTheme.bnStyle(fontSize: 13),
+                ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: Text('বন্ধ করুন', style: AppTheme.bnStyle(fontWeight: FontWeight.bold)),
+          ),
+        ],
+      ),
     );
   }
 }

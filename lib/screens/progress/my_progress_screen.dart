@@ -1,13 +1,19 @@
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../../core/api/api_client.dart';
 import '../../core/api/api_endpoints.dart';
+import '../../core/services/offline_sync_service.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/bn_formatter.dart';
-import '../../core/widgets/app_empty_state.dart';
 import '../../providers/theme_provider.dart';
 import '../../providers/shell_navigation_provider.dart';
+import '../study/broad_questions_screen.dart';
+import '../study/comparisons_screen.dart';
+import '../study/practice_mcqs_screen.dart';
+import '../study/suchi_screen.dart';
+import '../study/tikas_screen.dart';
 import '../exams/exams_hub_screen.dart';
 
 class MyProgressScreen extends StatefulWidget {
@@ -19,7 +25,6 @@ class MyProgressScreen extends StatefulWidget {
 
 class _MyProgressScreenState extends State<MyProgressScreen> {
   bool _isLoading = true;
-  String? _errorMessage;
   Map<String, dynamic>? _report;
 
   @override
@@ -31,7 +36,6 @@ class _MyProgressScreenState extends State<MyProgressScreen> {
   Future<void> _fetchProgressReport() async {
     setState(() {
       _isLoading = true;
-      _errorMessage = null;
     });
 
     try {
@@ -40,15 +44,8 @@ class _MyProgressScreenState extends State<MyProgressScreen> {
         setState(() {
           _report = res.data['report'];
         });
-      } else {
-        setState(() {
-          _errorMessage = res.data['message'] ?? 'অগ্রগতি রিপোর্ট লোড করা যায়নি।';
-        });
       }
     } catch (_) {
-      setState(() {
-        _errorMessage = 'ইন্টারনেট সংযোগ বিচ্ছিন্ন। অফলাইনে প্রগ্রেস রিপোর্ট লোড করা যায়নি।';
-      });
     } finally {
       if (mounted) setState(() => _isLoading = false);
     }
@@ -57,10 +54,13 @@ class _MyProgressScreenState extends State<MyProgressScreen> {
   @override
   Widget build(BuildContext context) {
     final isDark = Provider.of<ThemeProvider>(context).isDarkMode;
+    final hasSubPage = Provider.of<ShellNavigationProvider>(context).hasSubPage;
 
     return Scaffold(
       backgroundColor: isDark ? AppColors.darkBackground : AppColors.lightBackground,
-      appBar: AppBar(
+      appBar: hasSubPage
+          ? null
+          : AppBar(
         title: Text(
           'আমার অগ্রগতি ও মূল্যায়ন রিপোর্ট',
           style: AppTheme.bnStyle(fontSize: 15, fontWeight: FontWeight.bold),
@@ -74,12 +74,7 @@ class _MyProgressScreenState extends State<MyProgressScreen> {
       ),
       body: _isLoading
           ? const Center(child: CircularProgressIndicator())
-          : _errorMessage != null
-              ? AppEmptyState(
-                  defaultMessage: _errorMessage!,
-                  onRetry: _fetchProgressReport,
-                )
-              : _buildReportContent(isDark),
+          : _buildReportContent(isDark),
     );
   }
 
@@ -108,11 +103,101 @@ class _MyProgressScreenState extends State<MyProgressScreen> {
       scoreColor = const Color(0xFFDC2626);
     }
 
+    final sync = Provider.of<OfflineSyncService>(context);
+    final nav = Provider.of<ShellNavigationProvider>(context, listen: false);
+
     return SingleChildScrollView(
       padding: const EdgeInsets.fromLTRB(14, 12, 14, 80),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          // 0. Local Daily & Weekly Study Tracker + Clickable Module Progress
+          Container(
+            padding: const EdgeInsets.all(14),
+            margin: const EdgeInsets.only(bottom: 12),
+            decoration: BoxDecoration(
+              color: isDark ? AppColors.darkSurface : Colors.white,
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: isDark ? AppColors.darkCardBorder : AppColors.lightCardBorder),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('দৈনিক ও সাপ্তাহিক পড়াশোনার অগ্রগতি (অফলাইন ট্র্যাকার)', style: AppTheme.bnStyle(fontSize: 14, fontWeight: FontWeight.bold)),
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Container(
+                        padding: const EdgeInsets.all(10),
+                        decoration: BoxDecoration(color: AppColors.primary.withValues(alpha: 0.08), borderRadius: BorderRadius.circular(10)),
+                        child: Column(
+                          children: [
+                            Text(BnFormatter.toBnNumber(sync.todayReadCount), style: AppTheme.bnStyle(fontSize: 18, fontWeight: FontWeight.bold, color: AppColors.primary)),
+                            Text('আজ পড়া হয়েছে', style: AppTheme.bnStyle(fontSize: 11, color: Colors.grey)),
+                          ],
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Container(
+                        padding: const EdgeInsets.all(10),
+                        decoration: BoxDecoration(color: const Color(0xFF059669).withValues(alpha: 0.08), borderRadius: BorderRadius.circular(10)),
+                        child: Column(
+                          children: [
+                            Text('${BnFormatter.toBnNumber(sync.avgDailyMinutes.round())} মি.', style: AppTheme.bnStyle(fontSize: 18, fontWeight: FontWeight.bold, color: const Color(0xFF059669))),
+                            Text('দৈনিক গড় সময়', style: AppTheme.bnStyle(fontSize: 11, color: Colors.grey)),
+                          ],
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Container(
+                        padding: const EdgeInsets.all(10),
+                        decoration: BoxDecoration(color: const Color(0xFFD97706).withValues(alpha: 0.08), borderRadius: BorderRadius.circular(10)),
+                        child: Column(
+                          children: [
+                            Text('${BnFormatter.toBnNumber(sync.weeklyTotalMinutes)} মি.', style: AppTheme.bnStyle(fontSize: 18, fontWeight: FontWeight.bold, color: const Color(0xFFD97706))),
+                            Text('সাপ্তাহিক সময়', style: AppTheme.bnStyle(fontSize: 11, color: Colors.grey)),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                Text('বিষয়ভিত্তিক অগ্রগতি (পড়া শুরু করতে ট্যাপ করুন)', style: AppTheme.bnStyle(fontSize: 12.5, fontWeight: FontWeight.bold, color: Colors.grey)),
+                const SizedBox(height: 6),
+                for (final mod in [
+                  {'title': 'আইনের ধারা (সূচী)', 'read': sync.readClauseIds.length, 'total': sync.clauses.length, 'fav': sync.lovedClauseIds.length, 'color': const Color(0xFF2563EB), 'page': const SuchiScreen()},
+                  {'title': 'MCQ অনুশীলন', 'read': sync.readMcqIds.length, 'total': sync.practiceMcqs.length, 'fav': sync.lovedMcqIds.length, 'color': const Color(0xFF059669), 'page': const PracticeMcqsScreen()},
+                  {'title': 'রচনামূলক প্রশ্ন', 'read': sync.readBroadIds.length, 'total': sync.broadQuestions.length, 'fav': sync.lovedBroadIds.length, 'color': const Color(0xFF0D9488), 'page': const BroadQuestionsScreen()},
+                  {'title': 'টিকা সমূহ', 'read': sync.readTikaIds.length, 'total': sync.tikas.length, 'fav': sync.lovedTikaIds.length, 'color': const Color(0xFFD97706), 'page': const TikasScreen()},
+                  {'title': 'পার্থক্য সমূহ', 'read': sync.readCompIds.length, 'total': sync.comparisons.length, 'fav': sync.lovedCompIds.length, 'color': const Color(0xFF7C3AED), 'page': const ComparisonsScreen()},
+                ])
+                  InkWell(
+                    onTap: () => nav.pushSubPage(mod['page'] as Widget, title: mod['title'] as String),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 6),
+                      child: Row(
+                        children: [
+                          Expanded(child: Text(mod['title'] as String, style: AppTheme.bnStyle(fontSize: 13, fontWeight: FontWeight.w600))),
+                          Text(
+                            'পড়া: ${BnFormatter.toBnNumber(mod['read'])}/${BnFormatter.toBnNumber(mod['total'])} • প্রিয়: ${BnFormatter.toBnNumber(mod['fav'])}',
+                            style: AppTheme.bnStyle(fontSize: 12, color: mod['color'] as Color, fontWeight: FontWeight.bold),
+                          ),
+                          const SizedBox(width: 4),
+                          const Icon(Icons.arrow_forward_ios_rounded, size: 12, color: Colors.grey),
+                        ],
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+
           // 1. Executive Readiness Gauge Card
           Container(
             padding: const EdgeInsets.all(18),
@@ -147,12 +232,21 @@ class _MyProgressScreenState extends State<MyProgressScreen> {
                 Stack(
                   alignment: Alignment.center,
                   children: [
+                    ClipOval(
+                      child: CustomPaint(
+                        size: const Size(102, 102),
+                        painter: _WaterCirclePainter(
+                          progress: (readiness / 100.0).clamp(0.0, 1.0),
+                          color: scoreColor,
+                        ),
+                      ),
+                    ),
                     SizedBox(
                       width: 110,
                       height: 110,
                       child: CircularProgressIndicator(
                         value: (readiness / 100.0).clamp(0.0, 1.0),
-                        strokeWidth: 9,
+                        strokeWidth: 8,
                         backgroundColor: isDark ? const Color(0xFF334155) : Colors.grey.shade200,
                         color: scoreColor,
                         strokeCap: StrokeCap.round,
@@ -496,4 +590,37 @@ class _MyProgressScreenState extends State<MyProgressScreen> {
       ],
     );
   }
+}
+
+class _WaterCirclePainter extends CustomPainter {
+  final double progress;
+  final Color color;
+
+  const _WaterCirclePainter({required this.progress, required this.color});
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final fillHeight = size.height * progress;
+    final topY = size.height - fillHeight;
+
+    final wavePath = Path()..moveTo(0, size.height)..lineTo(0, topY);
+    for (double x = 0; x <= size.width; x += 2) {
+      final y = topY + math.sin((x / size.width) * math.pi * 2) * 3.5;
+      wavePath.lineTo(x, y);
+    }
+    wavePath..lineTo(size.width, size.height)..close();
+
+    final paint = Paint()
+      ..shader = LinearGradient(
+        begin: Alignment.topCenter,
+        end: Alignment.bottomCenter,
+        colors: [color.withValues(alpha: 0.22), color.withValues(alpha: 0.38)],
+      ).createShader(Rect.fromLTWH(0, topY, size.width, fillHeight));
+
+    canvas.drawPath(wavePath, paint);
+  }
+
+  @override
+  bool shouldRepaint(covariant _WaterCirclePainter old) =>
+      old.progress != progress || old.color != color;
 }

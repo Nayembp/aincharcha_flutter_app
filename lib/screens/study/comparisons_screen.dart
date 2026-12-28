@@ -10,10 +10,13 @@ import '../../core/services/offline_sync_service.dart';
 import '../../core/utils/bn_formatter.dart';
 import '../../core/widgets/app_html_view.dart';
 import '../../core/widgets/app_empty_state.dart';
+import '../../core/widgets/category_progress_bar.dart';
+import '../../core/widgets/study_action_row.dart';
+import '../../core/widgets/voice_search_field.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/theme_provider.dart';
 import '../../providers/shell_navigation_provider.dart';
-import '../wallet/wallet_screen.dart';
+import '../../core/widgets/packages_unlock_card.dart';
 
 class ComparisonsScreen extends StatefulWidget {
   final int? initialSubjectId;
@@ -30,7 +33,9 @@ class _ComparisonsScreenState extends State<ComparisonsScreen> {
   Map<String, dynamic>? _selectedSubject;
   String _topicSearch = '';
   String _comparisonSearch = '';
+  bool _showFavoritesOnly = false;
   final _searchController = TextEditingController();
+  final _topicSearchController = TextEditingController();
 
   bool _isLoadingLive = false;
   List<dynamic> _liveComparisons = [];
@@ -103,13 +108,19 @@ class _ComparisonsScreenState extends State<ComparisonsScreen> {
     _fetchLiveComparisons(subjectId);
   }
 
-  Future<void> _fetchLiveComparisons(int subjectId) async {
-    if (_liveComparisons.isEmpty) {
+  Future<void> _fetchLiveComparisons(int subjectId, {bool forceRefresh = false}) async {
+    if (_liveComparisons.isEmpty && mounted) {
       setState(() => _isLoadingLive = true);
     }
     try {
-      final res = await ApiClient.dio.get('/study/comparisons', queryParameters: {'category_id': subjectId, 'refresh': '1'});
-      if (res.data['success'] == true) {
+      final res = await ApiClient.dio.get(
+        '/study/comparisons',
+        queryParameters: {
+          'category_id': subjectId,
+          if (forceRefresh) 'refresh': '1',
+        },
+      );
+      if (res.data is Map && res.data['success'] == true) {
         final data = res.data['comparisons'];
         final list = (data is Map && data['data'] is List) ? data['data'] : (data is List ? data : []);
         _cachedSubjectComparisons[subjectId] = list;
@@ -168,9 +179,18 @@ class _ComparisonsScreenState extends State<ComparisonsScreen> {
 
     final nav = Provider.of<ShellNavigationProvider>(context, listen: false);
 
-    // Sync local state to global provider so main_shell doesn't intercept the back button
+    // Sync local state to global provider so Back returns to category list before exiting module
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      nav.setLocalSubPageActive(_selectedSubject != null);
+      if (!mounted) return;
+      if (_selectedSubject != null && widget.initialSubjectId == null) {
+        nav.setLocalBackHandler(() {
+          if (mounted) {
+            setState(() => _selectedSubject = null);
+          }
+        });
+      } else {
+        nav.setLocalBackHandler(null);
+      }
     });
 
     return PopScope(
@@ -212,16 +232,11 @@ class _ComparisonsScreenState extends State<ComparisonsScreen> {
       children: [
         Padding(
           padding: const EdgeInsets.fromLTRB(12, 10, 12, 6),
-          child: TextField(
-            onChanged: (v) => setState(() => _topicSearch = v.trim()),
-            style: AppTheme.bnStyle(fontSize: 12.5),
-            decoration: InputDecoration(
-              hintText: 'আইনের বিষয় বা টপিক অনুসন্ধান করুন...',
-              prefixIcon: const Icon(Icons.search_rounded, size: 18),
-              contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-              filled: true,
-              fillColor: isDark ? const Color(0xFF1E293B) : Colors.white,
-            ),
+          child: VoiceSearchField(
+            controller: _topicSearchController,
+            hintText: 'আইনের বিষয় বা টপিক অনুসন্ধান করুন...',
+            isDark: isDark,
+            onChanged: (v) => setState(() => _topicSearch = v),
           ),
         ),
         Expanded(
@@ -327,6 +342,19 @@ class _ComparisonsScreenState extends State<ComparisonsScreen> {
                                       ),
                                     ),
                                   ),
+                                  Builder(
+                                    builder: (_) {
+                                      final subjId = BnFormatter.parseInt(sub['id']);
+                                      final subjItems = syncService.comparisons.where((c) => BnFormatter.parseInt(c['category_id']) == subjId);
+                                      final readCnt = subjItems.where((c) => syncService.isRead('comparison', BnFormatter.parseInt(c['id']))).length;
+                                      return CategoryProgressBar(
+                                        readCount: readCnt,
+                                        totalCount: count,
+                                        accentColor: color,
+                                        isDark: isDark,
+                                      );
+                                    },
+                                  ),
                                 ],
                               ),
                             ),
@@ -355,18 +383,24 @@ class _ComparisonsScreenState extends State<ComparisonsScreen> {
         : (_cachedSubjectComparisons[subId] ?? syncService.getComparisonsBySubject(categoryId: subId));
 
     final allComps = baseList.where((c) {
+      if (_showFavoritesOnly && !syncService.isLocalFavorite('comparison', BnFormatter.parseInt(c['id']))) {
+        return false;
+      }
       if (_comparisonSearch.isEmpty) return true;
       final q = (c['question'] ?? '').toString().toLowerCase();
       return q.contains(_comparisonSearch.toLowerCase());
     }).toList();
 
-    // Plan Access & Preview Wall Check
+    // Plan Access & Dynamic Sub-Module Free/Paid Limit Check
     final authUser = Provider.of<AuthProvider>(context, listen: false).user;
     final bool isPremiumEnforced = authUser?.appPremiumEnforced ?? true;
-    final bool hasFullAccess = !isPremiumEnforced || (authUser?.hasActivePlan == true);
+    final modCfg = syncService.platformInfo['module_limits']?['comparison'];
+    final bool isModulePaid = (modCfg is Map) ? (modCfg['is_paid'] == true) : false;
+    final int freeLimit = (modCfg is Map) ? (int.tryParse(modCfg['free_limit']?.toString() ?? '') ?? 15) : 15;
+    final bool hasFullAccess = !isPremiumEnforced || !isModulePaid || (authUser?.hasActivePlan == true);
 
-    final comparisons = hasFullAccess ? allComps : allComps.take(15).toList();
-    final bool showUnlockCard = !hasFullAccess && (allComps.length > 15);
+    final comparisons = hasFullAccess ? allComps : allComps.take(freeLimit).toList();
+    final bool showUnlockCard = !hasFullAccess && (allComps.length > freeLimit);
 
     // Group by chapters
     final chapters = syncService.getChaptersBySubject(subId);
@@ -424,31 +458,21 @@ class _ComparisonsScreenState extends State<ComparisonsScreen> {
                   overflow: TextOverflow.ellipsis,
                 ),
               ),
+              const SizedBox(width: 6),
+              FavoriteFilterButton(
+                showFavoritesOnly: _showFavoritesOnly,
+                onToggle: () => setState(() => _showFavoritesOnly = !_showFavoritesOnly),
+              ),
             ],
           ),
         ),
         Padding(
           padding: const EdgeInsets.fromLTRB(12, 10, 12, 6),
-          child: TextField(
+          child: VoiceSearchField(
             controller: _searchController,
-            onChanged: (v) => setState(() => _comparisonSearch = v.trim()),
-            style: AppTheme.bnStyle(fontSize: 12.5),
-            decoration: InputDecoration(
-              hintText: 'পার্থক্য অনুসন্ধান করুন...',
-              prefixIcon: const Icon(Icons.search_rounded, size: 18),
-              suffixIcon: _comparisonSearch.isNotEmpty
-                  ? IconButton(
-                      icon: const Icon(Icons.clear, size: 16),
-                      onPressed: () {
-                        _searchController.clear();
-                        setState(() => _comparisonSearch = '');
-                      },
-                    )
-                  : null,
-              contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-              filled: true,
-              fillColor: isDark ? const Color(0xFF1E293B) : Colors.white,
-            ),
+            hintText: 'পার্থক্য অনুসন্ধান করুন...',
+            isDark: isDark,
+            onChanged: (v) => setState(() => _comparisonSearch = v),
           ),
         ),
         if (_isLoadingLive && baseList.isEmpty)
@@ -473,48 +497,11 @@ class _ComparisonsScreenState extends State<ComparisonsScreen> {
                 itemCount: grouped.keys.length + (showUnlockCard ? 1 : 0),
               itemBuilder: (ctx, chIndex) {
                 if (chIndex == grouped.keys.length && showUnlockCard) {
-                  return Container(
-                    margin: const EdgeInsets.only(top: 10, bottom: 20),
-                    padding: const EdgeInsets.all(16),
-                    decoration: BoxDecoration(
-                      gradient: LinearGradient(
-                        colors: isDark
-                            ? [const Color(0xFF1E293B), const Color(0xFF0F172A)]
-                            : [const Color(0xFFF5F3FF), const Color(0xFFEDE9FE)],
-                      ),
-                      borderRadius: BorderRadius.circular(14),
-                      border: Border.all(color: const Color(0xFF7C3AED).withValues(alpha: 0.3)),
-                    ),
-                    child: Column(
-                      children: [
-                        const Icon(Icons.lock_rounded, size: 36, color: Color(0xFF7C3AED)),
-                        const SizedBox(height: 6),
-                        Text(
-                          'আরও ${BnFormatter.toBnNumber((allComps.length - 15).toString())}টি পার্থক্য পড়তে প্যাকেজ সক্রিয় করুন',
-                          textAlign: TextAlign.center,
-                          style: AppTheme.bnStyle(fontSize: 13.5, fontWeight: FontWeight.bold, color: const Color(0xFF5B21B6)),
-                        ),
-                        const SizedBox(height: 4),
-                        Text(
-                          'ফ্রি প্রিভিউ হিসেবে প্রথম ১৫টি পার্থক্য উন্মুক্ত রয়েছে। পূর্ণাঙ্গ পার্থক্য পড়তে প্যাকেজ কিনুন।',
-                          textAlign: TextAlign.center,
-                          style: AppTheme.bnStyle(fontSize: 11, color: isDark ? Colors.white70 : Colors.black87),
-                        ),
-                        const SizedBox(height: 12),
-                        ElevatedButton.icon(
-                          onPressed: () {
-                            Navigator.push(context, MaterialPageRoute(builder: (_) => const WalletScreen()));
-                          },
-                          icon: const Icon(Icons.workspace_premium_rounded, size: 18),
-                          label: Text('প্যাকেজ দেখুন ও আনলক করুন', style: AppTheme.bnStyle(fontSize: 12.5, fontWeight: FontWeight.bold, color: Colors.white)),
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: const Color(0xFF7C3AED),
-                            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
-                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                          ),
-                        ),
-                      ],
-                    ),
+                  return PackagesUnlockCard(
+                    title: 'আরও ${BnFormatter.toBnNumber((allComps.length - 15).toString())}টি পার্থক্য পড়তে প্যাকেজ সক্রিয় করুন',
+                    subtitle: 'ফ্রি প্রিভিউ হিসেবে প্রথম ১৫টি পার্থক্য উন্মুক্ত রয়েছে। পূর্ণাঙ্গ পার্থক্য পড়তে প্যাকেজ কিনুন।',
+                    accentColor: const Color(0xFF7C3AED),
+                    isDark: isDark,
                   );
                 }
                 final chTitle = grouped.keys.elementAt(chIndex);
@@ -618,7 +605,7 @@ class _ComparisonsScreenState extends State<ComparisonsScreen> {
                       title,
                       style: AppTheme.bnStyle(
                         fontWeight: FontWeight.bold,
-                        fontSize: 12.5,
+                        fontSize: 15.5,
                         color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
                       ),
                     ),
@@ -647,7 +634,19 @@ class _ComparisonsScreenState extends State<ComparisonsScreen> {
                       ),
                       Padding(
                         padding: const EdgeInsets.all(10),
-                        child: _buildComparisonDetails(comp, isDark, content),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            _buildComparisonDetails(comp, isDark, content),
+                            const SizedBox(height: 10),
+                            StudyActionRow(
+                              moduleKey: 'comparison',
+                              reportType: 'comparison',
+                              itemId: id,
+                              itemTitle: title,
+                            ),
+                          ],
+                        ),
                       ),
                     ],
                   )
@@ -739,8 +738,8 @@ class _ComparisonsScreenState extends State<ComparisonsScreen> {
                     child: Row(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text('${BnFormatter.toBnNumber(idx + 1)}. ', style: AppTheme.bnStyle(fontSize: 11, fontWeight: FontWeight.bold, color: const Color(0xFF7C3AED))),
-                        Expanded(child: Text(left, style: AppTheme.bnStyle(fontSize: 11.5, height: 1.35))),
+                        Text('${BnFormatter.toBnNumber(idx + 1)}. ', style: AppTheme.bnStyle(fontSize: 13.5, fontWeight: FontWeight.bold, color: const Color(0xFF7C3AED))),
+                        Expanded(child: Text(left, style: AppTheme.bnStyle(fontSize: 14.5, height: 1.5))),
                       ],
                     ),
                   ),
@@ -751,8 +750,8 @@ class _ComparisonsScreenState extends State<ComparisonsScreen> {
                     child: Row(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text('${BnFormatter.toBnNumber(idx + 1)}. ', style: AppTheme.bnStyle(fontSize: 11, fontWeight: FontWeight.bold, color: const Color(0xFF0D9488))),
-                        Expanded(child: Text(right, style: AppTheme.bnStyle(fontSize: 11.5, height: 1.35))),
+                        Text('${BnFormatter.toBnNumber(idx + 1)}. ', style: AppTheme.bnStyle(fontSize: 13.5, fontWeight: FontWeight.bold, color: const Color(0xFF0D9488))),
+                        Expanded(child: Text(right, style: AppTheme.bnStyle(fontSize: 14.5, height: 1.5))),
                       ],
                     ),
                   ),
@@ -768,7 +767,7 @@ class _ComparisonsScreenState extends State<ComparisonsScreen> {
       return AppHtmlView(
         html: fallbackHtml,
         isDark: isDark,
-        fontSize: 12.0,
+        fontSize: 16.0,
       );
     }
 

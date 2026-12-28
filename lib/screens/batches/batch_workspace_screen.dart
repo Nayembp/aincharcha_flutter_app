@@ -21,6 +21,7 @@ import '../../widgets/app_top_bar.dart';
 import '../exams/answer_sheet_screen.dart';
 import '../exams/mcq_exam_screen.dart';
 import '../exams/written_exam_screen.dart';
+import '../wallet/wallet_screen.dart';
 
 class BatchWorkspaceScreen extends StatefulWidget {
   final int batchId;
@@ -3298,7 +3299,7 @@ class _BatchWorkspaceScreenState extends State<BatchWorkspaceScreen> {
                     ElevatedButton.icon(
                       onPressed: () {
                         Navigator.pop(modalCtx);
-                        Provider.of<ShellNavigationProvider>(context, listen: false).switchTab(2);
+                        Provider.of<ShellNavigationProvider>(context, listen: false).pushSubPage(const WalletScreen(), title: 'ওয়ালেট ও রিচার্জ');
                       },
                       icon: const Icon(Icons.account_balance_wallet_rounded, size: 16),
                       label: Text('ওয়ালেট রিচার্জ করুন', style: AppTheme.bnStyle(fontSize: 13, fontWeight: FontWeight.bold, color: Colors.white)),
@@ -3669,7 +3670,7 @@ class _BatchWorkspaceScreenState extends State<BatchWorkspaceScreen> {
                     ElevatedButton.icon(
                       onPressed: () {
                         Navigator.pop(modalCtx);
-                        Provider.of<ShellNavigationProvider>(context, listen: false).switchTab(2);
+                        Provider.of<ShellNavigationProvider>(context, listen: false).pushSubPage(const WalletScreen(), title: 'ওয়ালেট ও রিচার্জ');
                       },
                       icon: const Icon(Icons.account_balance_wallet_rounded, size: 16),
                       label: Text('ওয়ালেট রিচার্জ করুন', style: AppTheme.bnStyle(fontSize: 13, fontWeight: FontWeight.bold, color: Colors.white)),

@@ -29,11 +29,32 @@ class OfflineSyncService extends ChangeNotifier {
 
   final Set<int> _lovedClauseIds = {};
   final Set<int> _lovedMcqIds = {};
+  final Set<int> _lovedBroadIds = {};
+  final Set<int> _lovedTikaIds = {};
+  final Set<int> _lovedCompIds = {};
+
+  final Set<int> _readClauseIds = {};
+  final Set<int> _readBroadIds = {};
+  final Set<int> _readTikaIds = {};
+  final Set<int> _readCompIds = {};
+  final Set<int> _readMcqIds = {};
+
+  Map<String, int> _dailyStudySeconds = {};
+  Map<String, int> _dailyReadCounts = {};
+  Map<String, dynamic> _platformInfo = {};
 
   bool get isSyncing => _isSyncing;
   String? get lastSyncedAt => _lastSyncedAt;
   bool get isOfflineMode => _isOfflineMode;
   String get lastSyncTimeFormatted => _lastSyncedAt ?? 'সম্প্রতি';
+  Map<String, dynamic> get platformInfo => _platformInfo;
+
+  void setOfflineMode(bool offline) {
+    if (_isOfflineMode != offline) {
+      _isOfflineMode = offline;
+      notifyListeners();
+    }
+  }
 
   List<dynamic> get subjects => _bundle['subjects'] ?? [];
   List<dynamic> get chapters => _bundle['chapters'] ?? [];
@@ -53,6 +74,166 @@ class OfflineSyncService extends ChangeNotifier {
 
   bool isClauseLoved(int id) => _lovedClauseIds.contains(id);
   bool isMcqLoved(int id) => _lovedMcqIds.contains(id);
+  bool isBroadLoved(int id) => _lovedBroadIds.contains(id);
+  bool isTikaLoved(int id) => _lovedTikaIds.contains(id);
+  bool isCompLoved(int id) => _lovedCompIds.contains(id);
+
+  /// Unified favorite checker across all study modules.
+  bool isLocalFavorite(String module, int id) {
+    switch (module) {
+      case 'clause':
+        return _lovedClauseIds.contains(id);
+      case 'mcq':
+        return _lovedMcqIds.contains(id);
+      case 'broad':
+        return _lovedBroadIds.contains(id);
+      case 'tika':
+        return _lovedTikaIds.contains(id);
+      case 'comp':
+      case 'comparison':
+        return _lovedCompIds.contains(id);
+      default:
+        return false;
+    }
+  }
+
+  Set<int> get lovedBroadIds => _lovedBroadIds;
+  Set<int> get lovedTikaIds => _lovedTikaIds;
+  Set<int> get lovedCompIds => _lovedCompIds;
+
+  Set<int> get readClauseIds => _readClauseIds;
+  Set<int> get readBroadIds => _readBroadIds;
+  Set<int> get readTikaIds => _readTikaIds;
+  Set<int> get readCompIds => _readCompIds;
+  Set<int> get readMcqIds => _readMcqIds;
+
+  bool isRead(String module, int id) {
+    switch (module) {
+      case 'clause': return _readClauseIds.contains(id);
+      case 'broad': return _readBroadIds.contains(id);
+      case 'tika': return _readTikaIds.contains(id);
+      case 'comp': return _readCompIds.contains(id);
+      case 'mcq': return _readMcqIds.contains(id);
+      default: return false;
+    }
+  }
+
+  String _todayKey() {
+    final now = DateTime.now();
+    return '${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
+  }
+
+  int get todayReadCount => _dailyReadCounts[_todayKey()] ?? 0;
+  int get todayMinutes => ((_dailyStudySeconds[_todayKey()] ?? 0) / 60).round();
+  int get totalReadItems =>
+      _readClauseIds.length + _readBroadIds.length + _readTikaIds.length + _readCompIds.length + _readMcqIds.length;
+
+  int get weeklyTotalMinutes {
+    final now = DateTime.now();
+    int secs = 0;
+    for (int i = 0; i < 7; i++) {
+      final d = now.subtract(Duration(days: i));
+      final k = '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+      secs += _dailyStudySeconds[k] ?? 0;
+    }
+    return (secs / 60).round();
+  }
+
+  double get avgDailyMinutes {
+    if (_dailyStudySeconds.isEmpty) return 0;
+    final totalSecs = _dailyStudySeconds.values.fold<int>(0, (a, b) => a + b);
+    return (totalSecs / 60) / _dailyStudySeconds.length;
+  }
+
+  Future<void> recordStudySeconds(int seconds) async {
+    if (seconds <= 0) return;
+    final k = _todayKey();
+    _dailyStudySeconds[k] = (_dailyStudySeconds[k] ?? 0) + seconds;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString('aincharcha_daily_study_secs', jsonEncode(_dailyStudySeconds));
+    } catch (_) {}
+  }
+
+  Future<void> toggleRead(String module, int id) async {
+    final Set<int> target;
+    final String key;
+    switch (module) {
+      case 'clause': target = _readClauseIds; key = 'aincharcha_read_clauses'; break;
+      case 'broad': target = _readBroadIds; key = 'aincharcha_read_broad'; break;
+      case 'tika': target = _readTikaIds; key = 'aincharcha_read_tika'; break;
+      case 'comp': target = _readCompIds; key = 'aincharcha_read_comp'; break;
+      case 'mcq': target = _readMcqIds; key = 'aincharcha_read_mcq'; break;
+      default: return;
+    }
+    if (target.contains(id)) {
+      target.remove(id);
+    } else {
+      target.add(id);
+      final k = _todayKey();
+      _dailyReadCounts[k] = (_dailyReadCounts[k] ?? 0) + 1;
+    }
+    notifyListeners();
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setStringList(key, target.map((e) => e.toString()).toList());
+      await prefs.setString('aincharcha_daily_read_counts', jsonEncode(_dailyReadCounts));
+    } catch (_) {}
+  }
+
+  Future<void> toggleLocalFavorite(String module, int id) async {
+    if (module == 'clause') {
+      await toggleLoveClause(id);
+      return;
+    }
+    if (module == 'mcq') {
+      await toggleLoveMcq(id);
+      return;
+    }
+    final Set<int> target;
+    final String key;
+    switch (module) {
+      case 'broad': target = _lovedBroadIds; key = 'aincharcha_loved_broad'; break;
+      case 'tika': target = _lovedTikaIds; key = 'aincharcha_loved_tika'; break;
+      case 'comp':
+      case 'comparison': target = _lovedCompIds; key = 'aincharcha_loved_comp'; break;
+      default: return;
+    }
+    if (target.contains(id)) {
+      target.remove(id);
+    } else {
+      target.add(id);
+    }
+    notifyListeners();
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setStringList(key, target.map((e) => e.toString()).toList());
+    } catch (_) {}
+  }
+
+  Future<void> fetchPlatformInfoAndCheckDelta() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final cachedRaw = prefs.getString('cached_platform_info');
+      if (cachedRaw != null && _platformInfo.isEmpty) {
+        _platformInfo = Map<String, dynamic>.from(jsonDecode(cachedRaw));
+        notifyListeners();
+      }
+      final res = await ApiClient.dio.get('/platform/info');
+      if (res.data is Map && res.data['success'] == true) {
+        final info = Map<String, dynamic>.from(res.data['platform'] ?? {});
+        final prevVer = _platformInfo['content_version']?.toString();
+        final newVer = info['content_version']?.toString();
+        _platformInfo = info;
+        _isOfflineMode = false;
+        await prefs.setString('cached_platform_info', jsonEncode(info));
+        notifyListeners();
+        if (prevVer != null && newVer != null && prevVer != newVer) {
+          syncWithServer(force: true);
+        }
+      }
+    } catch (_) {}
+  }
 
   OfflineSyncService() {
     _loadLocalCache();
@@ -64,7 +245,10 @@ class OfflineSyncService extends ChangeNotifier {
       _lastSyncedAt = prefs.getString(_lastSyncedKey);
       final raw = prefs.getString(_syncBundleKey);
       if (raw != null) {
-        _bundle = jsonDecode(raw);
+        final decoded = jsonDecode(raw);
+        if (decoded is Map) {
+          _bundle = Map<String, dynamic>.from(decoded);
+        }
       }
 
       // Load loved items
@@ -84,16 +268,48 @@ class OfflineSyncService extends ChangeNotifier {
         _lovedMcqIds.addAll((_bundle['loved_mcq_ids'] as List).map((e) => int.tryParse(e.toString()) ?? 0).where((e) => e > 0));
       }
 
+      for (final entry in {
+        'aincharcha_loved_broad': _lovedBroadIds,
+        'aincharcha_loved_tika': _lovedTikaIds,
+        'aincharcha_loved_comp': _lovedCompIds,
+        'aincharcha_read_clauses': _readClauseIds,
+        'aincharcha_read_broad': _readBroadIds,
+        'aincharcha_read_tika': _readTikaIds,
+        'aincharcha_read_comp': _readCompIds,
+        'aincharcha_read_mcq': _readMcqIds,
+      }.entries) {
+        final list = prefs.getStringList(entry.key);
+        if (list != null) {
+          entry.value
+            ..clear()
+            ..addAll(list.map((e) => int.tryParse(e) ?? 0).where((e) => e > 0));
+        }
+      }
+
+      final secsRaw = prefs.getString('aincharcha_daily_study_secs');
+      if (secsRaw != null) {
+        _dailyStudySeconds = Map<String, int>.from((jsonDecode(secsRaw) as Map).map((k, v) => MapEntry(k.toString(), BnFormatter.parseInt(v))));
+      }
+      final readsRaw = prefs.getString('aincharcha_daily_read_counts');
+      if (readsRaw != null) {
+        _dailyReadCounts = Map<String, int>.from((jsonDecode(readsRaw) as Map).map((k, v) => MapEntry(k.toString(), BnFormatter.parseInt(v))));
+      }
+      final platRaw = prefs.getString('cached_platform_info');
+      if (platRaw != null) {
+        _platformInfo = Map<String, dynamic>.from(jsonDecode(platRaw));
+      }
+
       notifyListeners();
+      fetchPlatformInfoAndCheckDelta();
     } catch (_) {}
 
     // On launch, trigger background sync
     if (_lastSyncedAt == null || subjects.isEmpty) {
       syncWithServer(force: true);
     } else {
-      Future.delayed(const Duration(seconds: 3), () {
-        final last = DateTime.tryParse(_lastSyncedAt!);
-        if (last == null || DateTime.now().difference(last).inHours >= 4) {
+      Future.delayed(const Duration(seconds: 2), () {
+        final last = DateTime.tryParse(_lastSyncedAt ?? '');
+        if (last == null || DateTime.now().difference(last).inMinutes >= 15) {
           syncWithServer();
         }
       });

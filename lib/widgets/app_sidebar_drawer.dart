@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import 'package:share_plus/share_plus.dart';
+import '../core/services/offline_sync_service.dart';
 import '../core/theme/app_colors.dart';
 import '../core/theme/app_theme.dart';
 import '../providers/auth_provider.dart';
@@ -7,7 +9,9 @@ import '../providers/theme_provider.dart';
 import '../providers/shell_navigation_provider.dart';
 import '../screens/settings/theme_settings_sheet.dart';
 import '../screens/pages/dynamic_page_screen.dart';
+import '../screens/wallet/wallet_screen.dart';
 import '../core/widgets/app_dialog.dart';
+import 'app_network_image.dart';
 
 class AppSidebarDrawer extends StatelessWidget {
   const AppSidebarDrawer({super.key});
@@ -41,7 +45,23 @@ class AppSidebarDrawer extends StatelessWidget {
                     ),
                     padding: const EdgeInsets.all(2),
                     child: ClipOval(
-                      child: Image.asset('assets/images/logo.png', fit: BoxFit.contain),
+                      child: Builder(
+                        builder: (_) {
+                          final info = Provider.of<OfflineSyncService>(context).platformInfo;
+                          final logoUrl = (isDark ? info['app_logo_dark'] : info['app_logo_light'])?.toString();
+                          if (logoUrl != null && logoUrl.isNotEmpty) {
+                            return AppNetworkImage(
+                              imageUrl: logoUrl,
+                              fit: BoxFit.contain,
+                              width: 28,
+                              height: 28,
+                              placeholder: Image.asset('assets/images/logo.png', fit: BoxFit.contain),
+                              errorWidget: Image.asset('assets/images/logo.png', fit: BoxFit.contain),
+                            );
+                          }
+                          return Image.asset('assets/images/logo.png', fit: BoxFit.contain);
+                        },
+                      ),
                     ),
                   ),
                   const SizedBox(width: 10),
@@ -109,7 +129,7 @@ class AppSidebarDrawer extends StatelessWidget {
                     color: const Color(0xFF0F766E),
                     onTap: () {
                       Navigator.pop(context);
-                      nav.switchTab(2);
+                      nav.pushSubPage(const WalletScreen(), title: 'ওয়ালেট ও রিচার্জ');
                     },
                   ),
                   _buildMenuItem(
@@ -169,6 +189,25 @@ class AppSidebarDrawer extends StatelessWidget {
                       AppDialog.showTeacherJoinDialog(context, phone: '01742201187');
                     },
                   ),
+                  _buildMenuItem(
+                    icon: Icons.share_rounded,
+                    title: 'অ্যাপ শেয়ার করুন',
+                    color: const Color(0xFF059669),
+                    onTap: () async {
+                      final syncService = Provider.of<OfflineSyncService>(context, listen: false);
+                      final rawUrl = syncService.platformInfo['play_store_url']?.toString().trim() ?? '';
+                      final playUrl = rawUrl.isNotEmpty
+                          ? rawUrl
+                          : 'https://play.google.com/store/apps/details?id=com.Ain.charcha';
+                      Navigator.pop(context);
+                      await SharePlus.instance.share(
+                        ShareParams(
+                          text: 'বাংলাদেশ পুলিশ পদোন্নতি ও আইন পরীক্ষার সেরা প্রস্তুতির জন্য "আইনচর্চা" অ্যাপটি ডাউনলোড করুন:\n$playUrl',
+                          subject: 'আইনচর্চা অ্যাপ শেয়ার করুন',
+                        ),
+                      );
+                    },
+                  ),
                 ],
               ),
             ),
@@ -198,10 +237,21 @@ class AppSidebarDrawer extends StatelessWidget {
                       await auth.logout();
                     },
                   ),
-                  const SizedBox(height: 4),
-                  Text(
-                    'আইনচর্চা v1.0.0+1 • সফটনেক্স বিডি',
-                    style: AppTheme.bnStyle(fontSize: 10.5, color: Colors.grey),
+                  const SizedBox(height: 6),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+                    decoration: BoxDecoration(
+                      color: AppColors.primary.withValues(alpha: 0.10),
+                      borderRadius: BorderRadius.circular(20),
+                    ),
+                    child: Text(
+                      'আইনচর্চা v1.0.5 • সফটনেক্স বিডি',
+                      style: AppTheme.bnStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.bold,
+                        color: isDark ? Colors.white70 : AppColors.primary,
+                      ),
+                    ),
                   ),
                 ],
               ),

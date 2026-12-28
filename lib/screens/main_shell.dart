@@ -1,9 +1,14 @@
 import 'dart:async';
+import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
+import 'package:url_launcher/url_launcher.dart';
 import '../core/api/api_client.dart';
+import '../core/services/notification_service.dart';
 import '../core/services/offline_sync_service.dart';
+import '../core/widgets/app_dialog.dart';
+import '../widgets/notices_bottom_sheet.dart';
 import '../core/theme/app_colors.dart';
 import '../core/theme/app_theme.dart';
 import '../providers/exam_provider.dart';
@@ -16,9 +21,13 @@ import '../widgets/app_sidebar_drawer.dart';
 import '../widgets/ambient_3d_background.dart';
 import 'home/home_screen.dart';
 import 'batches/my_batches_screen.dart';
+import 'batches/batch_workspace_screen.dart';
+import 'chat/community_chat_screen.dart';
 import 'exams/exams_hub_screen.dart';
-import 'profile/profile_screen.dart';
+import 'exams/mcq_exam_screen.dart';
+import 'exams/live_exam_merit_list_screen.dart';
 import 'wallet/wallet_screen.dart';
+import 'profile/profile_screen.dart';
 
 class MainShell extends StatefulWidget {
   const MainShell({super.key});
@@ -32,11 +41,11 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
   bool _dismissInitialSync = false;
   Timer? _initialSyncTimeoutTimer;
 
-  // 5 core destinations: Home, Model Test, Wallet (Center Elevated), My Batches, Profile
+  // 5 core destinations: Home, Model Test, Community Chat (Center Elevated), My Batches, Profile
   final List<Widget> _pages = const [
     HomeScreen(),
     ExamsHubScreen(),
-    WalletScreen(),
+    CommunityChatScreen(),
     MyBatchesScreen(),
     ProfileScreen(),
   ];
@@ -57,55 +66,65 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
 
     ApiClient.onNetworkOffline = (msg) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).clearSnackBars();
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Row(
-            children: [
-              const Icon(Icons.cloud_off_rounded, color: Colors.white, size: 20),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Text(
-                  msg,
-                  style: AppTheme.bnStyle(fontSize: 12.5, fontWeight: FontWeight.bold, color: Colors.white),
-                ),
-              ),
-            ],
-          ),
-          backgroundColor: const Color(0xFFD97706),
-          behavior: SnackBarBehavior.floating,
-          duration: const Duration(seconds: 4),
-          margin: const EdgeInsets.fromLTRB(16, 0, 16, 80),
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-        ),
+      Provider.of<OfflineSyncService>(context, listen: false).setOfflineMode(true);
+      AppDialog.showTopNotification(
+        context: context,
+        title: 'ইন্টারনেট সংযোগ বিচ্ছিন্ন',
+        message: msg,
+        isWarning: true,
       );
     };
 
     ApiClient.onConnectionRestored = (msg) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).clearSnackBars();
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Row(
-            children: [
-              const Icon(Icons.cloud_done_rounded, color: Colors.white, size: 20),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Text(
-                  msg,
-                  style: AppTheme.bnStyle(fontSize: 12.5, fontWeight: FontWeight.bold, color: Colors.white),
-                ),
-              ),
-            ],
-          ),
-          backgroundColor: const Color(0xFF059669),
-          behavior: SnackBarBehavior.floating,
-          duration: const Duration(seconds: 3),
-          margin: const EdgeInsets.fromLTRB(16, 0, 16, 80),
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-        ),
+      Provider.of<OfflineSyncService>(context, listen: false).setOfflineMode(false);
+      AppDialog.showTopNotification(
+        context: context,
+        title: 'ইন্টারনেট সংযোগ ফিরে এসেছে',
+        message: msg,
+        isSuccess: true,
       );
     };
+
+    NotificationService.setTapHandler((data) {
+      if (!mounted) return;
+      final nav = Provider.of<ShellNavigationProvider>(context, listen: false);
+      final auth = Provider.of<AuthProvider>(context, listen: false);
+      final type = (data['type'] ?? '').toString().toLowerCase();
+      final actionUrl = (data['action_url'] ?? '').toString().toLowerCase();
+      final batchId = int.tryParse((data['batch_id'] ?? '').toString()) ?? 0;
+      final examId = int.tryParse((data['exam_id'] ?? '').toString()) ?? 0;
+
+      auth.fetchProfile();
+      nav.clearSubPages();
+
+      if (type.contains('recharge') || type.contains('wallet') || type.contains('package') || actionUrl.contains('wallet')) {
+        nav.pushSubPage(const WalletScreen(), title: 'ওয়ালেট ও রিচার্জ');
+      } else if (type.contains('merit') || actionUrl.contains('merit')) {
+        nav.pushSubPage(const LiveExamMeritListScreen(), title: 'লাইভ পরীক্ষার মেধা তালিকা');
+      } else if (examId > 0) {
+        Navigator.push(
+          context,
+          MaterialPageRoute(builder: (_) => McqExamScreen(examId: examId)),
+        );
+      } else if (type.contains('exam') || actionUrl.contains('exam')) {
+        nav.switchTab(1);
+      } else if (batchId > 0) {
+        Provider.of<BatchProvider>(context, listen: false).fetchMyBatches();
+        final batchTitle = (data['batch_title'] ?? 'ব্যাচ ওয়ার্কস্পেস').toString();
+        nav.pushSubPage(
+          BatchWorkspaceScreen(batchId: batchId, batchTitle: batchTitle),
+          title: batchTitle,
+        );
+      } else if (type.contains('batch') || type.contains('zoom') || type.contains('vault') || actionUrl.contains('batch')) {
+        Provider.of<BatchProvider>(context, listen: false).fetchMyBatches();
+        nav.switchTab(3);
+      } else if (type.contains('chat') || actionUrl.contains('chat')) {
+        nav.switchTab(2);
+      } else {
+        NoticesBottomSheet.show(context);
+      }
+    });
 
     // Single Device Session Heartbeat Polling (Every 12 seconds)
     _deviceHeartbeatTimer = Timer.periodic(const Duration(seconds: 12), (_) {
@@ -116,16 +135,37 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
         }
       }
     });
+
+    // Local Study Time Tracker (Every 30 seconds)
+    _studyTimer = Timer.periodic(const Duration(seconds: 30), (_) {
+      if (mounted) {
+        Provider.of<OfflineSyncService>(context, listen: false).recordStudySeconds(30);
+      }
+    });
   }
 
   Timer? _deviceHeartbeatTimer;
+  Timer? _studyTimer;
 
   @override
   void dispose() {
     _initialSyncTimeoutTimer?.cancel();
     _deviceHeartbeatTimer?.cancel();
+    _studyTimer?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
+  }
+
+  bool _isVersionOlder(String current, String minVer) {
+    final c = current.split('.').map((e) => int.tryParse(e) ?? 0).toList();
+    final m = minVer.split('.').map((e) => int.tryParse(e) ?? 0).toList();
+    for (int i = 0; i < 3; i++) {
+      final cv = i < c.length ? c[i] : 0;
+      final mv = i < m.length ? m[i] : 0;
+      if (cv < mv) return true;
+      if (cv > mv) return false;
+    }
+    return false;
   }
 
   @override
@@ -154,19 +194,78 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
       return _buildFirstTimeSyncScreen(isDark);
     }
 
+    final pInfo = syncService.platformInfo;
+    if (pInfo['maintenance_mode'] == true) {
+      return Scaffold(
+        backgroundColor: isDark ? AppColors.darkBackground : Colors.white,
+        body: Center(
+          child: Padding(
+            padding: const EdgeInsets.all(28),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Icon(Icons.engineering_rounded, size: 72, color: Color(0xFFD97706)),
+                const SizedBox(height: 16),
+                Text('অ্যাপ মেইনটেন্যান্স চলছে', style: AppTheme.bnStyle(fontSize: 20, fontWeight: FontWeight.bold)),
+                const SizedBox(height: 10),
+                Text(
+                  pInfo['maintenance_message']?.toString() ?? 'সিস্টেম আপডেটের কাজ চলছে। কিছুক্ষণ পর আবার চেষ্টা করুন।',
+                  textAlign: TextAlign.center,
+                  style: AppTheme.bnStyle(fontSize: 14, color: Colors.grey),
+                ),
+                const SizedBox(height: 20),
+                ElevatedButton.icon(
+                  onPressed: () => syncService.fetchPlatformInfoAndCheckDelta(),
+                  icon: const Icon(Icons.refresh_rounded),
+                  label: Text('পুনরায় চেক করুন', style: AppTheme.bnStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
+    final minVer = pInfo['min_app_version']?.toString() ?? '1.0.4';
+    if (pInfo['force_update'] == true && _isVersionOlder('1.0.6', minVer)) {
+      final playUrl = pInfo['play_store_url']?.toString() ?? 'https://play.google.com/store/apps/details?id=com.Ain.charcha';
+      return Scaffold(
+        backgroundColor: isDark ? AppColors.darkBackground : Colors.white,
+        body: Center(
+          child: Padding(
+            padding: const EdgeInsets.all(28),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(Icons.system_update_rounded, size: 72, color: AppColors.primary),
+                const SizedBox(height: 16),
+                Text('নতুন ভার্সন আপডেট প্রয়োজন', style: AppTheme.bnStyle(fontSize: 20, fontWeight: FontWeight.bold)),
+                const SizedBox(height: 10),
+                Text(
+                  'আইনচর্চার নতুন আপডেট (v${pInfo['latest_app_version'] ?? minVer}) Google Play Store-এ এসেছে। অ্যাপ ব্যবহার চালিয়ে যেতে আপডেট করুন।',
+                  textAlign: TextAlign.center,
+                  style: AppTheme.bnStyle(fontSize: 14, color: Colors.grey),
+                ),
+                const SizedBox(height: 20),
+                ElevatedButton.icon(
+                  onPressed: () => launchUrl(Uri.parse(playUrl), mode: LaunchMode.externalApplication),
+                  icon: const Icon(Icons.shop_rounded, color: Colors.white),
+                  label: Text('Play Store থেকে আপডেট করুন', style: AppTheme.bnStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
     return PopScope(
       canPop: false,
       onPopInvokedWithResult: (didPop, result) {
         if (didPop) return;
 
-        // 1. If we have subpages on navigation stack, pop one step back
-        if (nav.hasSubPage) {
-          nav.popSubPage();
-          return;
-        }
-
-        // 1.5. If a local subpage (like Tikas, Suchi, etc) is active, let it handle its own PopScope
-        if (nav.localSubPageActive) {
+        // 1. Pop local inner subpage (e.g. subject detail -> category list) or main subpage stack
+        if (nav.handleBack()) {
           return;
         }
 
@@ -203,18 +302,65 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
         appBar: AppTopBar(
           title: nav.subPageTitle,
           showBackButton: nav.hasSubPage,
-          onBack: nav.hasSubPage ? () => nav.popSubPage() : null,
+          onBack: nav.hasSubPage ? () => nav.handleBack() : null,
         ),
         drawer: const AppSidebarDrawer(),
-        body: Ambient3DBackground(
-          isDark: isDark,
-          isGlass: isGlass,
-          child: nav.hasSubPage
-              ? nav.subPage!
-              : IndexedStack(
-                  index: nav.currentTabIndex,
-                  children: _pages,
+        body: Stack(
+          children: [
+            Ambient3DBackground(
+              isDark: isDark,
+              isGlass: isGlass,
+              child: nav.hasSubPage
+                  ? nav.subPage!
+                  : IndexedStack(
+                      index: nav.currentTabIndex,
+                      children: _pages,
+                    ),
+            ),
+            if ((nav.hasSubPage || nav.currentTabIndex != 2) && nav.subPage is! CommunityChatScreen)
+              Positioned(
+              right: 14,
+              bottom: 16,
+              child: ClipOval(
+                child: BackdropFilter(
+                  filter: ImageFilter.blur(sigmaX: 10, sigmaY: 10),
+                  child: Material(
+                    color: const Color(0xFF25D366).withValues(alpha: 0.78),
+                    shape: const CircleBorder(),
+                    elevation: 6,
+                    child: InkWell(
+                      customBorder: const CircleBorder(),
+                      onTap: () async {
+                        final raw = (pInfo['whatsapp'] ?? pInfo['helpline'] ?? '01742201187').toString().replaceAll(RegExp(r'[^\d+]'), '');
+                        final wa = raw.startsWith('0') ? '88$raw' : raw;
+                        final uri = Uri.parse('https://wa.me/$wa');
+                        await launchUrl(uri, mode: LaunchMode.externalApplication);
+                      },
+                      child: Container(
+                        width: 52,
+                        height: 52,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          border: Border.all(
+                            color: Colors.white.withValues(alpha: 0.85),
+                            width: 1.8,
+                          ),
+                          boxShadow: [
+                            BoxShadow(
+                              color: const Color(0xFF25D366).withValues(alpha: 0.35),
+                              blurRadius: 12,
+                              spreadRadius: 1,
+                            ),
+                          ],
+                        ),
+                        child: const Icon(Icons.support_agent_rounded, color: Colors.white, size: 28),
+                      ),
+                    ),
+                  ),
                 ),
+              ),
+            ),
+          ],
         ),
         bottomNavigationBar: Container(
           height: 64 + MediaQuery.of(context).padding.bottom,
@@ -266,8 +412,8 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
                       Expanded(
                         child: _buildNavTab(
                           index: 1,
-                          icon: Icons.assignment_outlined,
-                          activeIcon: Icons.assignment_rounded,
+                          icon: Icons.fact_check_outlined,
+                          activeIcon: Icons.fact_check_rounded,
                           label: 'মডেল টেস্ট',
                           isSelected: nav.currentTabIndex == 1,
                           isDark: isDark,
@@ -276,9 +422,9 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
                         ),
                       ),
 
-                      // Tab 2: Wallet (Center Elevated Floating Button - Exactly 50% width)
+                      // Tab 2: Community Chat (Center Elevated Floating Button)
                       Expanded(
-                        child: _buildCenterWalletButton(
+                        child: _buildCenterChatButton(
                           isSelected: nav.currentTabIndex == 2,
                           isDark: isDark,
                           onTap: () => nav.switchTab(2),
@@ -289,8 +435,8 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
                       Expanded(
                         child: _buildNavTab(
                           index: 3,
-                          icon: Icons.school_outlined,
-                          activeIcon: Icons.school_rounded,
+                          icon: Icons.menu_book_outlined,
+                          activeIcon: Icons.menu_book_rounded,
                           label: 'আমার ব্যাচ',
                           isSelected: nav.currentTabIndex == 3,
                           isDark: isDark,
@@ -305,8 +451,8 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
                       Expanded(
                         child: _buildNavTab(
                           index: 4,
-                          icon: Icons.person_outline_rounded,
-                          activeIcon: Icons.person_rounded,
+                          icon: Icons.account_circle_outlined,
+                          activeIcon: Icons.account_circle_rounded,
                           label: 'প্রোফাইল',
                           isSelected: nav.currentTabIndex == 4,
                           isDark: isDark,
@@ -401,7 +547,7 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
     );
   }
 
-  Widget _buildCenterWalletButton({
+  Widget _buildCenterChatButton({
     required bool isSelected,
     required bool isDark,
     required VoidCallback onTap,
@@ -439,12 +585,12 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
                 ],
               ),
               child: const Center(
-                child: Icon(Icons.account_balance_wallet_rounded, color: Colors.white, size: 20),
+                child: Icon(Icons.forum_rounded, color: Colors.white, size: 20),
               ),
             ),
             const SizedBox(height: 2),
             Text(
-              'ওয়ালেট',
+              'চ্যাট',
               style: AppTheme.bnStyle(
                 fontSize: 9.5,
                 fontWeight: isSelected ? FontWeight.bold : FontWeight.w600,

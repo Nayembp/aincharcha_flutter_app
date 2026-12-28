@@ -1,7 +1,10 @@
+import 'dart:async';
 import 'dart:math';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
+import '../../core/api/api_client.dart';
+import '../../core/services/offline_sync_service.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/bn_formatter.dart';
@@ -23,9 +26,15 @@ class _RegisterScreenState extends State<RegisterScreen> {
   final _pinController = TextEditingController();
   final _confirmPinController = TextEditingController();
   final _humanAnswerController = TextEditingController();
+  final _otpController = TextEditingController();
 
   final _formKey = GlobalKey<FormState>();
   bool _obscurePin = true;
+  bool _otpSent = false;
+  bool _isSendingOtp = false;
+  int _otpExpireSeconds = 0;
+  int _resendCooldownSeconds = 0;
+  Timer? _otpTimer;
 
   late int _num1;
   late int _num2;
@@ -47,12 +56,67 @@ class _RegisterScreenState extends State<RegisterScreen> {
 
   @override
   void dispose() {
+    _otpTimer?.cancel();
     _nameController.dispose();
     _phoneController.dispose();
     _pinController.dispose();
     _confirmPinController.dispose();
     _humanAnswerController.dispose();
+    _otpController.dispose();
     super.dispose();
+  }
+
+  void _startOtpTimers(int expiresSec, int resendSec) {
+    _otpTimer?.cancel();
+    setState(() {
+      _otpExpireSeconds = expiresSec;
+      _resendCooldownSeconds = resendSec;
+    });
+    _otpTimer = Timer.periodic(const Duration(seconds: 1), (t) {
+      if (!mounted) {
+        t.cancel();
+        return;
+      }
+      setState(() {
+        if (_otpExpireSeconds > 0) _otpExpireSeconds--;
+        if (_resendCooldownSeconds > 0) _resendCooldownSeconds--;
+        if (_otpExpireSeconds == 0 && _resendCooldownSeconds == 0) {
+          t.cancel();
+        }
+      });
+    });
+  }
+
+  Future<void> _sendOtp() async {
+    final cleanPhone = BnFormatter.toEn(_phoneController.text.trim());
+    if (cleanPhone.length < 11) {
+      AppDialog.showError(context: context, title: 'ত্রুটি', message: 'সঠিক ১১ ডিজিটের মোবাইল নম্বর দিন।');
+      return;
+    }
+    setState(() => _isSendingOtp = true);
+    try {
+      final res = await ApiClient.dio.post('/auth/send-otp', data: {'phone': cleanPhone});
+      if (!mounted) return;
+      if (res.data['success'] == true) {
+        setState(() => _otpSent = true);
+        _startOtpTimers(
+          int.tryParse(res.data['expires_in_seconds']?.toString() ?? '') ?? 300,
+          int.tryParse(res.data['resend_in_seconds']?.toString() ?? '') ?? 60,
+        );
+        AppDialog.showTopNotification(
+          context: context,
+          title: 'OTP পাঠানো হয়েছে',
+          message: res.data['message']?.toString() ?? 'আপনার মোবাইলে ৬-ডিজিটের OTP কোড পাঠানো হয়েছে।',
+          isSuccess: true,
+        );
+      } else {
+        AppDialog.showError(context: context, title: 'ব্যর্থ', message: res.data['message']?.toString() ?? 'OTP পাঠানো যায়নি।');
+      }
+    } catch (e) {
+      if (mounted) AppDialog.showError(context: context, title: 'ব্যর্থ', message: 'OTP পাঠাতে সমস্যা হয়েছে।');
+    } finally {
+      if (mounted) setState(() => _isSendingOtp = false);
+    }
   }
 
   void _submitRegister() async {
@@ -76,7 +140,31 @@ class _RegisterScreenState extends State<RegisterScreen> {
 
     final cleanPhone = BnFormatter.toEn(_phoneController.text.trim());
     final cleanPin = BnFormatter.toEn(_pinController.text.trim());
+    final otpRequired = Provider.of<OfflineSyncService>(context, listen: false).platformInfo['otp_verification_enabled'] == true;
 
+    if (otpRequired) {
+      if (!_otpSent) {
+        await _sendOtp();
+        return;
+      }
+      final cleanOtp = BnFormatter.toEn(_otpController.text.trim());
+      if (cleanOtp.length < 4) {
+        AppDialog.showError(context: context, title: 'OTP প্রয়োজন', message: 'আপনার মোবাইলে পাঠানো ৬-ডিজিটের OTP কোডটি লিখুন।');
+        return;
+      }
+      try {
+        final vRes = await ApiClient.dio.post('/auth/verify-otp', data: {'phone': cleanPhone, 'otp': cleanOtp});
+        if (vRes.data['success'] != true) {
+          if (mounted) AppDialog.showError(context: context, title: 'ভুল OTP', message: vRes.data['message']?.toString() ?? 'সঠিক OTP কোড দিন।');
+          return;
+        }
+      } catch (_) {
+        if (mounted) AppDialog.showError(context: context, title: 'ভুল OTP', message: 'OTP যাচাই করা যায়নি বা মেয়াদ শেষ হয়েছে।');
+        return;
+      }
+    }
+
+    if (!mounted) return;
     final auth = Provider.of<AuthProvider>(context, listen: false);
     final success = await auth.register(
       name: _nameController.text.trim(),
@@ -221,6 +309,65 @@ class _RegisterScreenState extends State<RegisterScreen> {
                   const SizedBox(height: 14),
 
                   // Human challenge
+                  if (Provider.of<OfflineSyncService>(context).platformInfo['otp_verification_enabled'] == true) ...[
+                    Container(
+                      margin: const EdgeInsets.only(bottom: 12),
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: AppColors.primary.withValues(alpha: 0.06),
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(color: AppColors.primary.withValues(alpha: 0.25)),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              Text('মোবাইল OTP ভেরিফিকেশন', style: AppTheme.bnStyle(fontSize: 12.5, fontWeight: FontWeight.bold, color: AppColors.primary)),
+                              TextButton(
+                                onPressed: (_isSendingOtp || _resendCooldownSeconds > 0) ? null : _sendOtp,
+                                child: Text(
+                                  _isSendingOtp
+                                      ? 'পাঠানো হচ্ছে...'
+                                      : (_resendCooldownSeconds > 0
+                                          ? 'পুনরায় (${BnFormatter.toBn(_resendCooldownSeconds)}s)'
+                                          : (_otpSent ? 'পুনরায় OTP পাঠান' : 'OTP পাঠান')),
+                                  style: AppTheme.bnStyle(fontSize: 11.5, fontWeight: FontWeight.bold),
+                                ),
+                              ),
+                            ],
+                          ),
+                          if (_otpSent) ...[
+                            TextFormField(
+                              controller: _otpController,
+                              keyboardType: TextInputType.number,
+                              autofillHints: const [AutofillHints.oneTimeCode],
+                              maxLength: 6,
+                              inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                              style: AppTheme.bnStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                              decoration: InputDecoration(
+                                labelText: '৬-ডিজিটের OTP কোড *',
+                                counterText: '',
+                                prefixIcon: const Icon(Icons.sms_rounded, size: 18),
+                                filled: true,
+                                fillColor: isDark ? const Color(0xFF1E293B) : Colors.white,
+                              ),
+                            ),
+                            if (_otpExpireSeconds > 0)
+                              Padding(
+                                padding: const EdgeInsets.only(top: 4),
+                                child: Text(
+                                  'মেয়াদ বাকি: ${BnFormatter.toBn(_otpExpireSeconds ~/ 60)}:${BnFormatter.toBn((_otpExpireSeconds % 60).toString().padLeft(2, '0'))}',
+                                  style: AppTheme.bnStyle(fontSize: 11, color: Colors.orange.shade800, fontWeight: FontWeight.w600),
+                                ),
+                              ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ],
+
                   Container(
                     padding: const EdgeInsets.all(12),
                     decoration: BoxDecoration(

@@ -8,12 +8,16 @@ import '../../core/theme/app_theme.dart';
 import '../../core/api/api_client.dart';
 import '../../core/services/offline_sync_service.dart';
 import '../../core/utils/bn_formatter.dart';
+import '../../core/utils/tts_helper.dart';
 import '../../core/widgets/app_html_view.dart';
 import '../../core/widgets/app_empty_state.dart';
+import '../../core/widgets/category_progress_bar.dart';
+import '../../core/widgets/study_action_row.dart';
+import '../../core/widgets/voice_search_field.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/theme_provider.dart';
 import '../../providers/shell_navigation_provider.dart';
-import '../wallet/wallet_screen.dart';
+import '../../core/widgets/packages_unlock_card.dart';
 
 class TikasScreen extends StatefulWidget {
   final int? initialSubjectId;
@@ -30,15 +34,19 @@ class _TikasScreenState extends State<TikasScreen> {
   Map<String, dynamic>? _selectedSubject;
   String _topicSearch = '';
   String _tikaSearch = '';
+  bool _showFavoritesOnly = false;
   final _searchController = TextEditingController();
+  final _topicSearchController = TextEditingController();
 
   bool _isLoadingLive = false;
   List<dynamic> _liveTikas = [];
   int? _expandedId;
+  final TtsHelper _tts = TtsHelper();
 
   @override
   void initState() {
     super.initState();
+    _tts.addListener(_onTtsChanged);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final syncService = Provider.of<OfflineSyncService>(context, listen: false);
       syncService.refreshSubjectsLive();
@@ -55,9 +63,16 @@ class _TikasScreenState extends State<TikasScreen> {
     });
   }
 
+  void _onTtsChanged() {
+    if (mounted) setState(() {});
+  }
+
   @override
   void dispose() {
+    _tts.removeListener(_onTtsChanged);
+    _tts.dispose();
     _searchController.dispose();
+    _topicSearchController.dispose();
     super.dispose();
   }
 
@@ -103,13 +118,19 @@ class _TikasScreenState extends State<TikasScreen> {
     _fetchLiveTikas(subjectId);
   }
 
-  Future<void> _fetchLiveTikas(int subjectId) async {
-    if (_liveTikas.isEmpty) {
+  Future<void> _fetchLiveTikas(int subjectId, {bool forceRefresh = false}) async {
+    if (_liveTikas.isEmpty && mounted) {
       setState(() => _isLoadingLive = true);
     }
     try {
-      final res = await ApiClient.dio.get('/study/tikas', queryParameters: {'category_id': subjectId, 'refresh': '1'});
-      if (res.data['success'] == true) {
+      final res = await ApiClient.dio.get(
+        '/study/tikas',
+        queryParameters: {
+          'category_id': subjectId,
+          if (forceRefresh) 'refresh': '1',
+        },
+      );
+      if (res.data is Map && res.data['success'] == true) {
         final data = res.data['tikas'];
         final list = (data is Map && data['data'] is List) ? data['data'] : (data is List ? data : []);
         _cachedSubjectTikas[subjectId] = list;
@@ -168,9 +189,18 @@ class _TikasScreenState extends State<TikasScreen> {
 
     final nav = Provider.of<ShellNavigationProvider>(context, listen: false);
 
-    // Sync local state to global provider so main_shell doesn't intercept the back button
+    // Sync local state to global provider so Back returns to category list before exiting module
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      nav.setLocalSubPageActive(_selectedSubject != null);
+      if (!mounted) return;
+      if (_selectedSubject != null && widget.initialSubjectId == null) {
+        nav.setLocalBackHandler(() {
+          if (mounted) {
+            setState(() => _selectedSubject = null);
+          }
+        });
+      } else {
+        nav.setLocalBackHandler(null);
+      }
     });
 
     return PopScope(
@@ -212,16 +242,11 @@ class _TikasScreenState extends State<TikasScreen> {
       children: [
         Padding(
           padding: const EdgeInsets.fromLTRB(12, 10, 12, 6),
-          child: TextField(
-            onChanged: (v) => setState(() => _topicSearch = v.trim()),
-            style: AppTheme.bnStyle(fontSize: 12.5),
-            decoration: InputDecoration(
-              hintText: 'আইনের বিষয় বা টপিক অনুসন্ধান করুন...',
-              prefixIcon: const Icon(Icons.search_rounded, size: 18),
-              contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-              filled: true,
-              fillColor: isDark ? const Color(0xFF1E293B) : Colors.white,
-            ),
+          child: VoiceSearchField(
+            controller: _topicSearchController,
+            hintText: 'আইনের বিষয় বা টপিক অনুসন্ধান করুন...',
+            isDark: isDark,
+            onChanged: (v) => setState(() => _topicSearch = v),
           ),
         ),
         Expanded(
@@ -327,6 +352,19 @@ class _TikasScreenState extends State<TikasScreen> {
                                       ),
                                     ),
                                   ),
+                                  Builder(
+                                    builder: (_) {
+                                      final subjId = BnFormatter.parseInt(sub['id']);
+                                      final subjItems = syncService.tikas.where((t) => BnFormatter.parseInt(t['category_id']) == subjId);
+                                      final readCnt = subjItems.where((t) => syncService.isRead('tika', BnFormatter.parseInt(t['id']))).length;
+                                      return CategoryProgressBar(
+                                        readCount: readCnt,
+                                        totalCount: count,
+                                        accentColor: color,
+                                        isDark: isDark,
+                                      );
+                                    },
+                                  ),
                                 ],
                               ),
                             ),
@@ -355,19 +393,25 @@ class _TikasScreenState extends State<TikasScreen> {
         : (_cachedSubjectTikas[subId] ?? syncService.getTikasBySubject(categoryId: subId));
 
     final allTikas = baseList.where((t) {
+      if (_showFavoritesOnly && !syncService.isLocalFavorite('tika', BnFormatter.parseInt(t['id']))) {
+        return false;
+      }
       if (_tikaSearch.isEmpty) return true;
       final q = (t['question'] ?? '').toString().toLowerCase();
       final a = (t['answer'] ?? '').toString().toLowerCase();
       return q.contains(_tikaSearch.toLowerCase()) || a.contains(_tikaSearch.toLowerCase());
     }).toList();
 
-    // Plan Access & Preview Wall Check
+    // Plan Access & Dynamic Sub-Module Free/Paid Limit Check
     final authUser = Provider.of<AuthProvider>(context, listen: false).user;
     final bool isPremiumEnforced = authUser?.appPremiumEnforced ?? true;
-    final bool hasFullAccess = !isPremiumEnforced || (authUser?.hasActivePlan == true);
+    final modCfg = syncService.platformInfo['module_limits']?['tika'];
+    final bool isModulePaid = (modCfg is Map) ? (modCfg['is_paid'] == true) : false;
+    final int freeLimit = (modCfg is Map) ? (int.tryParse(modCfg['free_limit']?.toString() ?? '') ?? 15) : 15;
+    final bool hasFullAccess = !isPremiumEnforced || !isModulePaid || (authUser?.hasActivePlan == true);
 
-    final tikas = hasFullAccess ? allTikas : allTikas.take(15).toList();
-    final bool showUnlockCard = !hasFullAccess && (allTikas.length > 15);
+    final tikas = hasFullAccess ? allTikas : allTikas.take(freeLimit).toList();
+    final bool showUnlockCard = !hasFullAccess && (allTikas.length > freeLimit);
 
     // Group by chapters
     final chapters = syncService.getChaptersBySubject(subId);
@@ -425,32 +469,59 @@ class _TikasScreenState extends State<TikasScreen> {
                   overflow: TextOverflow.ellipsis,
                 ),
               ),
+              const SizedBox(width: 6),
+              FavoriteFilterButton(
+                showFavoritesOnly: _showFavoritesOnly,
+                onToggle: () => setState(() => _showFavoritesOnly = !_showFavoritesOnly),
+              ),
+              const SizedBox(width: 6),
+              InkWell(
+                onTap: () => _tts.toggleVoiceMode(),
+                borderRadius: BorderRadius.circular(16),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: _tts.voiceModeEnabled
+                        ? const Color(0xFF059669).withValues(alpha: 0.16)
+                        : Colors.grey.withValues(alpha: 0.12),
+                    borderRadius: BorderRadius.circular(16),
+                    border: Border.all(
+                      color: _tts.voiceModeEnabled ? const Color(0xFF059669) : Colors.grey.withValues(alpha: 0.35),
+                      width: 0.8,
+                    ),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        _tts.voiceModeEnabled ? Icons.volume_up_rounded : Icons.volume_off_rounded,
+                        size: 14,
+                        color: _tts.voiceModeEnabled ? const Color(0xFF059669) : Colors.grey,
+                      ),
+                      const SizedBox(width: 4),
+                      Text(
+                        _tts.voiceModeEnabled ? 'ভয়েস ON' : 'ভয়েস OFF',
+                        style: AppTheme.bnStyle(
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w700,
+                          color: _tts.voiceModeEnabled ? const Color(0xFF059669) : Colors.grey,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
             ],
           ),
         ),
 
         Padding(
           padding: const EdgeInsets.fromLTRB(12, 10, 12, 6),
-          child: TextField(
+          child: VoiceSearchField(
             controller: _searchController,
-            onChanged: (v) => setState(() => _tikaSearch = v.trim()),
-            style: AppTheme.bnStyle(fontSize: 12.5),
-            decoration: InputDecoration(
-              hintText: 'টিকা বিষয়বস্তু অনুসন্ধান করুন...',
-              prefixIcon: const Icon(Icons.search_rounded, size: 18),
-              suffixIcon: _tikaSearch.isNotEmpty
-                  ? IconButton(
-                      icon: const Icon(Icons.clear, size: 16),
-                      onPressed: () {
-                        _searchController.clear();
-                        setState(() => _tikaSearch = '');
-                      },
-                    )
-                  : null,
-              contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-              filled: true,
-              fillColor: isDark ? const Color(0xFF1E293B) : Colors.white,
-            ),
+            hintText: 'টিকা বিষয়বস্তু অনুসন্ধান করুন...',
+            isDark: isDark,
+            onChanged: (v) => setState(() => _tikaSearch = v),
           ),
         ),
         if (_isLoadingLive && baseList.isEmpty)
@@ -475,48 +546,11 @@ class _TikasScreenState extends State<TikasScreen> {
                 itemCount: grouped.keys.length + (showUnlockCard ? 1 : 0),
               itemBuilder: (ctx, chIndex) {
                 if (chIndex == grouped.keys.length && showUnlockCard) {
-                  return Container(
-                    margin: const EdgeInsets.only(top: 10, bottom: 20),
-                    padding: const EdgeInsets.all(16),
-                    decoration: BoxDecoration(
-                      gradient: LinearGradient(
-                        colors: isDark
-                            ? [const Color(0xFF1E293B), const Color(0xFF0F172A)]
-                            : [const Color(0xFFFFF7ED), const Color(0xFFFFEDD5)],
-                      ),
-                      borderRadius: BorderRadius.circular(14),
-                      border: Border.all(color: const Color(0xFFD97706).withValues(alpha: 0.3)),
-                    ),
-                    child: Column(
-                      children: [
-                        const Icon(Icons.lock_rounded, size: 36, color: Color(0xFFD97706)),
-                        const SizedBox(height: 6),
-                        Text(
-                          'আরও ${BnFormatter.toBnNumber(allTikas.length - 15)}টি টিকা পড়তে প্যাকেজ সক্রিয় করুন',
-                          textAlign: TextAlign.center,
-                          style: AppTheme.bnStyle(fontSize: 13.5, fontWeight: FontWeight.bold, color: const Color(0xFFB45309)),
-                        ),
-                        const SizedBox(height: 4),
-                        Text(
-                          'ফ্রি প্রিভিউ হিসেবে প্রথম ১৫টি টিকা উন্মুক্ত রয়েছে। পূর্ণাঙ্গ টিকা পড়তে প্যাকেজ কিনুন।',
-                          textAlign: TextAlign.center,
-                          style: AppTheme.bnStyle(fontSize: 11, color: isDark ? Colors.white70 : Colors.black87),
-                        ),
-                        const SizedBox(height: 12),
-                        ElevatedButton.icon(
-                          onPressed: () {
-                            Navigator.push(context, MaterialPageRoute(builder: (_) => const WalletScreen()));
-                          },
-                          icon: const Icon(Icons.workspace_premium_rounded, size: 18),
-                          label: Text('প্যাকেজ দেখুন ও আনলক করুন', style: AppTheme.bnStyle(fontSize: 12.5, fontWeight: FontWeight.bold, color: Colors.white)),
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: const Color(0xFFD97706),
-                            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
-                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                          ),
-                        ),
-                      ],
-                    ),
+                  return PackagesUnlockCard(
+                    title: 'আরও ${BnFormatter.toBnNumber(allTikas.length - 15)}টি টিকা পড়তে প্যাকেজ সক্রিয় করুন',
+                    subtitle: 'ফ্রি প্রিভিউ হিসেবে প্রথম ১৫টি টিকা উন্মুক্ত রয়েছে। পূর্ণাঙ্গ টিকা পড়তে প্যাকেজ কিনুন।',
+                    accentColor: const Color(0xFFD97706),
+                    isDark: isDark,
                   );
                 }
                 final chTitle = grouped.keys.elementAt(chIndex);
@@ -620,7 +654,7 @@ class _TikasScreenState extends State<TikasScreen> {
                       title,
                       style: AppTheme.bnStyle(
                         fontWeight: FontWeight.bold,
-                        fontSize: 12.5,
+                        fontSize: 15.5,
                         color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
                       ),
                     ),
@@ -648,10 +682,51 @@ class _TikasScreenState extends State<TikasScreen> {
                       ),
                       Padding(
                         padding: const EdgeInsets.all(10),
-                        child: AppHtmlView(
-                          html: content,
-                          isDark: isDark,
-                          fontSize: 13.0,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            if (_tts.voiceModeEnabled)
+                              Padding(
+                                padding: const EdgeInsets.only(bottom: 8),
+                                child: Align(
+                                  alignment: Alignment.centerLeft,
+                                  child: ElevatedButton.icon(
+                                    onPressed: () => _tts.toggleSpeak(id, title, content),
+                                    icon: Icon(
+                                      (_tts.isSpeaking && _tts.speakingId == id)
+                                          ? Icons.stop_rounded
+                                          : Icons.play_arrow_rounded,
+                                      size: 16,
+                                    ),
+                                    label: Text(
+                                      (_tts.isSpeaking && _tts.speakingId == id) ? 'থামুন' : 'টিকা শুনুন',
+                                      style: AppTheme.bnStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: Colors.white),
+                                    ),
+                                    style: ElevatedButton.styleFrom(
+                                      backgroundColor: (_tts.isSpeaking && _tts.speakingId == id)
+                                          ? Colors.redAccent
+                                          : const Color(0xFF059669),
+                                      foregroundColor: Colors.white,
+                                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                                      minimumSize: Size.zero,
+                                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            AppHtmlView(
+                              html: content,
+                              isDark: isDark,
+                              fontSize: 16.0,
+                            ),
+                            const SizedBox(height: 10),
+                            StudyActionRow(
+                              moduleKey: 'tika',
+                              reportType: 'tika',
+                              itemId: id,
+                              itemTitle: title,
+                            ),
+                          ],
                         ),
                       ),
                     ],

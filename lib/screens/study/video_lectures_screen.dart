@@ -1,21 +1,24 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:dio/dio.dart';
-import 'package:url_launcher/url_launcher.dart';
+import 'package:webview_flutter/webview_flutter.dart';
+// ignore: depend_on_referenced_packages
+import 'package:webview_flutter_android/webview_flutter_android.dart';
 import '../../core/api/api_client.dart';
 import '../../core/api/api_endpoints.dart';
 import '../../core/services/offline_sync_service.dart';
 import '../../core/services/storage_service.dart';
 import '../../core/theme/app_colors.dart';
+import '../../core/widgets/voice_search_field.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/bn_formatter.dart';
 import '../../core/widgets/app_dialog.dart';
-import '../../core/widgets/app_html_view.dart';
 import '../../models/video_lecture_model.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/shell_navigation_provider.dart';
 import '../../providers/theme_provider.dart';
 import '../../widgets/app_top_bar.dart';
+import '../wallet/wallet_screen.dart';
 
 class VideoLecturesScreen extends StatefulWidget {
   final int? initialSubjectId;
@@ -33,6 +36,7 @@ class _VideoLecturesScreenState extends State<VideoLecturesScreen> {
   Map<String, dynamic>? _selectedSubject;
   int? _selectedChapterId; // null = all chapters, 0 = general videos, >0 = specific chapter
   String _searchQuery = '';
+  final TextEditingController _searchCtrl = TextEditingController();
 
   // Currently Playing Video State
   VideoLectureModel? _activeVideo;
@@ -114,27 +118,6 @@ class _VideoLecturesScreenState extends State<VideoLecturesScreen> {
           _isLoading = false;
         });
       }
-    }
-  }
-
-  Future<void> _openExternalVideo(VideoLectureModel video) async {
-    try {
-      final yId = video.effectiveYoutubeId;
-      Uri uri;
-      if (yId != null && yId.isNotEmpty) {
-        uri = Uri.parse('https://www.youtube.com/watch?v=$yId');
-      } else {
-        uri = Uri.parse(video.videoUrl);
-      }
-      final success = await launchUrl(uri, mode: LaunchMode.externalApplication);
-      if (!success) {
-        await launchUrl(uri, mode: LaunchMode.platformDefault);
-      }
-    } catch (_) {
-      try {
-        final uri = Uri.parse(video.videoUrl.isNotEmpty ? video.videoUrl : 'https://www.youtube.com');
-        await launchUrl(uri, mode: LaunchMode.platformDefault);
-      } catch (_) {}
     }
   }
 
@@ -275,7 +258,7 @@ class _VideoLecturesScreenState extends State<VideoLecturesScreen> {
                         TextButton(
                           onPressed: () {
                             Navigator.pop(ctx);
-                            Provider.of<ShellNavigationProvider>(context, listen: false).switchTab(2);
+                            Provider.of<ShellNavigationProvider>(context, listen: false).pushSubPage(const WalletScreen(), title: 'ওয়ালেট ও রিচার্জ');
                           },
                           style: TextButton.styleFrom(
                             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
@@ -441,7 +424,7 @@ class _VideoLecturesScreenState extends State<VideoLecturesScreen> {
                                                   child: OutlinedButton.icon(
                                                     onPressed: () {
                                                       Navigator.pop(ctx);
-                                                      Provider.of<ShellNavigationProvider>(context, listen: false).switchTab(2);
+                                                      Provider.of<ShellNavigationProvider>(context, listen: false).pushSubPage(const WalletScreen(), title: 'ওয়ালেট ও রিচার্জ');
                                                     },
                                                     style: OutlinedButton.styleFrom(
                                                       side: const BorderSide(color: Color(0xFFD97706)),
@@ -476,6 +459,27 @@ class _VideoLecturesScreenState extends State<VideoLecturesScreen> {
     final authUser = Provider.of<AuthProvider>(context).user;
     final syncService = Provider.of<OfflineSyncService>(context);
     final hasSubPage = Provider.of<ShellNavigationProvider>(context).hasSubPage;
+    final nav = Provider.of<ShellNavigationProvider>(context, listen: false);
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      if (_activeVideo != null) {
+        nav.setLocalBackHandler(() {
+          if (mounted) setState(() => _activeVideo = null);
+        });
+      } else if (_selectedSubject != null && widget.initialSubjectId == null) {
+        nav.setLocalBackHandler(() {
+          if (mounted) {
+            setState(() {
+              _selectedSubject = null;
+              _selectedChapterId = null;
+            });
+          }
+        });
+      } else {
+        nav.setLocalBackHandler(null);
+      }
+    });
 
     final syncSubjects = syncService.subjects;
     final syncChapters = syncService.chapters;
@@ -485,13 +489,16 @@ class _VideoLecturesScreenState extends State<VideoLecturesScreen> {
         ? syncChapters.where((c) => c['subject_id'] == _selectedSubject!['id']).toList()
         : [];
 
-    // Freemium 15 Items Limit
+    // Dynamic Sub-Module Free/Paid & Limit Check
     final bool isPremiumEnforced = authUser?.appPremiumEnforced ?? true;
-    final bool hasFullAccess = !isPremiumEnforced || (authUser?.hasActivePlan == true);
+    final modCfg = syncService.platformInfo['module_limits']?['video'];
+    final bool isModulePaid = (modCfg is Map) ? (modCfg['is_paid'] == true) : false;
+    final int freeLimit = (modCfg is Map) ? (int.tryParse(modCfg['free_limit']?.toString() ?? '') ?? 15) : 15;
+    final bool hasFullAccess = !isPremiumEnforced || !isModulePaid || (authUser?.hasActivePlan == true);
 
     final currentVideoList = _filteredVideos;
-    final videosToDisplay = hasFullAccess ? currentVideoList : currentVideoList.take(15).toList();
-    final bool showUnlockCard = !hasFullAccess && (currentVideoList.length > 15);
+    final videosToDisplay = hasFullAccess ? currentVideoList : currentVideoList.take(freeLimit).toList();
+    final bool showUnlockCard = !hasFullAccess && (currentVideoList.length > freeLimit);
 
     return Scaffold(
       backgroundColor: isDark ? AppColors.darkBackground : AppColors.lightBackground,
@@ -509,36 +516,11 @@ class _VideoLecturesScreenState extends State<VideoLecturesScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 // Search Input
-                TextField(
-                  onChanged: (val) {
-                    setState(() {
-                      _searchQuery = val;
-                    });
-                  },
-                  style: AppTheme.bnStyle(
-                    fontSize: 12.5,
-                    color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
-                  ),
-                  decoration: InputDecoration(
-                    hintText: 'ভিডিও শিরোনাম, টপিক বা বিষয় দিয়ে খুঁজুন...',
-                    hintStyle: AppTheme.bnStyle(fontSize: 12, color: isDark ? AppColors.darkTextSecondary : Colors.grey),
-                    prefixIcon: Icon(Icons.search_rounded, size: 20, color: AppColors.primaryFor(isDark)),
-                    suffixIcon: _searchQuery.isNotEmpty
-                        ? IconButton(
-                            icon: const Icon(Icons.clear, size: 18),
-                            onPressed: () {
-                              setState(() {
-                                _searchQuery = '';
-                              });
-                            },
-                          )
-                        : null,
-                    isDense: true,
-                    filled: true,
-                    fillColor: isDark ? const Color(0xFF0F172A) : Colors.grey.shade100,
-                    contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
-                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide.none),
-                  ),
+                VoiceSearchField(
+                  controller: _searchCtrl,
+                  hintText: 'ভিডিও শিরোনাম, টপিক বা বিষয় দিয়ে খুঁজুন...',
+                  isDark: isDark,
+                  onChanged: (val) => setState(() => _searchQuery = val),
                 ),
 
                 // Breadcrumb Navigation
@@ -553,6 +535,7 @@ class _VideoLecturesScreenState extends State<VideoLecturesScreen> {
                               _selectedChapterId = null;
                             } else {
                               _selectedSubject = null;
+                              Provider.of<ShellNavigationProvider>(context, listen: false).setLocalBackHandler(null);
                             }
                             _activeVideo = null;
                           });
@@ -749,6 +732,15 @@ class _VideoLecturesScreenState extends State<VideoLecturesScreen> {
                       _selectedChapterId = null;
                       _activeVideo = null;
                     });
+                    Provider.of<ShellNavigationProvider>(context, listen: false).setLocalBackHandler(() {
+                      if (mounted) {
+                        setState(() {
+                          _selectedSubject = null;
+                          _selectedChapterId = null;
+                          _activeVideo = null;
+                        });
+                      }
+                    });
                   },
                   borderRadius: BorderRadius.circular(12),
                   child: Padding(
@@ -800,6 +792,15 @@ class _VideoLecturesScreenState extends State<VideoLecturesScreen> {
                     _selectedSubject = subj;
                     _selectedChapterId = null;
                     _activeVideo = null;
+                  });
+                  Provider.of<ShellNavigationProvider>(context, listen: false).setLocalBackHandler(() {
+                    if (mounted) {
+                      setState(() {
+                        _selectedSubject = null;
+                        _selectedChapterId = null;
+                        _activeVideo = null;
+                      });
+                    }
                   });
                 },
                 borderRadius: BorderRadius.circular(12),
@@ -1030,272 +1031,183 @@ class _VideoLecturesScreenState extends State<VideoLecturesScreen> {
   Widget _buildVideoCard(VideoLectureModel video, bool isDark) {
     final isPlayingThisVideo = _activeVideo?.id == video.id;
 
-    return AnimatedContainer(
-      duration: const Duration(milliseconds: 250),
-      margin: const EdgeInsets.only(bottom: 12),
+    return Container(
+      margin: const EdgeInsets.only(bottom: 14),
       decoration: BoxDecoration(
-        color: isDark ? AppColors.darkSurface : Colors.white,
+        color: isDark
+            ? Colors.white.withValues(alpha: 0.04)
+            : Colors.black.withValues(alpha: 0.025),
         borderRadius: BorderRadius.circular(14),
         border: Border.all(
           color: isPlayingThisVideo
               ? const Color(0xFFDC2626)
-              : (isDark ? Colors.white.withValues(alpha: 0.12) : Colors.grey.shade300),
-          width: isPlayingThisVideo ? 1.2 : 0.8,
+              : (isDark ? Colors.white.withValues(alpha: 0.10) : Colors.black.withValues(alpha: 0.08)),
+          width: isPlayingThisVideo ? 1.2 : 0.7,
         ),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: isDark ? 0.3 : 0.05),
-            blurRadius: 8,
-            offset: const Offset(0, 3),
-          ),
-        ],
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          // 1. RESPONSIVE 16:9 FULL-WIDTH VIDEO PLAYER CONTAINER OR THUMBNAIL
-          if (isPlayingThisVideo) ...[
-            AspectRatio(
-              aspectRatio: 16 / 9,
-              child: Container(
-                decoration: const BoxDecoration(
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            // 1. RESPONSIVE 16:9 FULL-WIDTH VIDEO PLAYER OR THUMBNAIL (No side gaps)
+            if (isPlayingThisVideo)
+              AspectRatio(
+                aspectRatio: 16 / 9,
+                child: Container(
                   color: Colors.black,
-                  borderRadius: BorderRadius.vertical(top: Radius.circular(14)),
+                  child: _InlineVideoPlayer(
+                    key: ValueKey('video_player_${video.id}'),
+                    video: video,
+                  ),
                 ),
-                child: ClipRRect(
-                  borderRadius: const BorderRadius.vertical(top: Radius.circular(14)),
-                  child: video.sourceType == 'upload'
-                      ? AppHtmlView(
-                          html: '''
-                            <div style="position:relative; width:100%; height:0; padding-bottom:56.25%; background:#000; overflow:hidden;">
-                              <video controls autoplay preload="metadata" playsinline controlsList="nodownload" style="position:absolute; top:0; left:0; width:100%; height:100%; object-fit:contain; background:#000;">
-                                <source src="${ApiEndpoints.resolveImageUrl(video.videoUrl)}" type="video/mp4">
-                                আপনার ব্রাউজারে বা ডিভাইসে এই ভিডিওটি প্লে করা যাচ্ছে না।
-                              </video>
-                            </div>
-                          ''',
-                        )
-                      : AppHtmlView(
-                          html: '''
-                            <div style="position:relative; width:100%; height:0; padding-bottom:56.25%; background:#000; overflow:hidden;">
-                              <iframe
-                                style="position:absolute; top:0; left:0; width:100%; height:100%; border:none; background:#000;"
-                                src="${video.embedUrl}"
-                                title="${video.title}"
-                                frameborder="0"
-                                allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share; fullscreen"
-                                allowfullscreen="true">
-                              </iframe>
-                            </div>
-                          ''',
+              )
+            else
+              InkWell(
+                onTap: () => setState(() => _activeVideo = video),
+                child: Stack(
+                  alignment: Alignment.center,
+                  children: [
+                    AspectRatio(
+                      aspectRatio: 16 / 9,
+                      child: Container(
+                        decoration: BoxDecoration(
+                          color: Colors.black,
+                          image: video.effectiveYoutubeId != null
+                              ? DecorationImage(
+                                  image: NetworkImage('https://img.youtube.com/vi/${video.effectiveYoutubeId}/hqdefault.jpg'),
+                                  fit: BoxFit.cover,
+                                  opacity: 0.90,
+                                )
+                              : null,
                         ),
-                ),
-              ),
-            ),
-          ] else ...[
-            // FULL-WIDTH THUMBNAIL PREVIEW WITH PLAY BUTTON
-            InkWell(
-              onTap: () {
-                setState(() => _activeVideo = video);
-              },
-              borderRadius: const BorderRadius.vertical(top: Radius.circular(14)),
-              child: Stack(
-                alignment: Alignment.center,
-                children: [
-                  AspectRatio(
-                    aspectRatio: 16 / 9,
-                    child: Container(
-                      decoration: BoxDecoration(
-                        color: Colors.black,
-                        borderRadius: const BorderRadius.vertical(top: Radius.circular(14)),
-                        image: video.effectiveYoutubeId != null
-                            ? DecorationImage(
-                                image: NetworkImage('https://img.youtube.com/vi/${video.effectiveYoutubeId}/hqdefault.jpg'),
-                                fit: BoxFit.cover,
-                                opacity: 0.88,
+                        child: video.effectiveYoutubeId == null
+                            ? const Center(
+                                child: Icon(Icons.play_circle_fill_rounded, size: 54, color: Color(0xFFDC2626)),
                               )
                             : null,
                       ),
-                      child: video.effectiveYoutubeId == null
-                          ? const Center(
-                              child: Icon(Icons.play_circle_fill_rounded, size: 54, color: Color(0xFFDC2626)),
-                            )
-                          : null,
                     ),
-                  ),
-
-                  // Bottom Gradient Shadow for readability
-                  Positioned(
-                    bottom: 0,
-                    left: 0,
-                    right: 0,
-                    child: Container(
-                      height: 50,
+                    Container(
+                      padding: const EdgeInsets.all(11),
                       decoration: BoxDecoration(
-                        gradient: LinearGradient(
-                          colors: [Colors.black.withValues(alpha: 0.75), Colors.transparent],
-                          begin: Alignment.bottomCenter,
-                          end: Alignment.topCenter,
-                        ),
+                        color: const Color(0xFFDC2626).withValues(alpha: 0.90),
+                        shape: BoxShape.circle,
+                        boxShadow: [
+                          BoxShadow(
+                            color: Colors.black.withValues(alpha: 0.35),
+                            blurRadius: 10,
+                          ),
+                        ],
                       ),
+                      child: const Icon(Icons.play_arrow_rounded, color: Colors.white, size: 30),
                     ),
-                  ),
+                  ],
+                ),
+              ),
 
-                  // Glowing Play Circle
-                  Container(
-                    padding: const EdgeInsets.all(12),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFFDC2626).withValues(alpha: 0.90),
-                      shape: BoxShape.circle,
-                      boxShadow: [
-                        BoxShadow(
-                          color: Colors.red.withValues(alpha: 0.4),
-                          blurRadius: 10,
-                          spreadRadius: 2,
-                        ),
-                      ],
-                    ),
-                    child: const Icon(Icons.play_arrow_rounded, color: Colors.white, size: 32),
-                  ),
-
-                  // Source Type Badge (YOUTUBE / DIRECT MP4)
-                  Positioned(
-                    top: 10,
-                    left: 10,
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                      decoration: BoxDecoration(
-                        color: Colors.black.withValues(alpha: 0.70),
-                        borderRadius: BorderRadius.circular(6),
-                      ),
-                      child: Text(
-                        video.sourceType.toUpperCase(),
-                        style: AppTheme.bnStyle(fontSize: 9.5, fontWeight: FontWeight.bold, color: Colors.white),
-                      ),
-                    ),
-                  ),
-                ],
+            // 2. MINIMAL SUBTLE HEADING FOOTER
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              child: Text(
+                video.title,
+                style: AppTheme.bnStyle(
+                  fontSize: 14.0,
+                  fontWeight: FontWeight.bold,
+                  color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
+                  height: 1.35,
+                ),
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
               ),
             ),
           ],
-
-          // 2. DETAILS FOOTER
-          Padding(
-            padding: const EdgeInsets.all(12),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                // Subject & Chapter Badges
-                Row(
-                  children: [
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFDC2626).withValues(alpha: 0.1),
-                        borderRadius: BorderRadius.circular(6),
-                      ),
-                      child: Text(
-                        video.subjectName,
-                        style: AppTheme.bnStyle(fontSize: 10.5, fontWeight: FontWeight.bold, color: const Color(0xFFDC2626)),
-                      ),
-                    ),
-                    if (video.chapterName != null && video.chapterName!.isNotEmpty) ...[
-                      const SizedBox(width: 6),
-                      Expanded(
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                          decoration: BoxDecoration(
-                            color: Colors.grey.withValues(alpha: 0.1),
-                            borderRadius: BorderRadius.circular(6),
-                          ),
-                          child: Text(
-                            video.chapterName!,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: AppTheme.bnStyle(fontSize: 10, color: isDark ? Colors.grey.shade300 : Colors.grey.shade700, fontWeight: FontWeight.w600),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ],
-                ),
-                const SizedBox(height: 8),
-
-                // Title
-                Text(
-                  video.title,
-                  style: AppTheme.bnStyle(fontSize: 13.5, fontWeight: FontWeight.bold),
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                ),
-
-                if (video.topicName.isNotEmpty) ...[
-                  const SizedBox(height: 3),
-                  Text('টপিক: ${video.topicName}', style: AppTheme.bnStyle(fontSize: 11.5, color: Colors.grey.shade600)),
-                ],
-                const SizedBox(height: 10),
-
-                // Play / Stop Action Row
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Expanded(
-                      child: Text(
-                        'উৎস: ${video.sourceType.toUpperCase()} | ${video.formattedSize}',
-                        style: AppTheme.bnStyle(fontSize: 10.5, color: Colors.grey),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                    const SizedBox(width: 6),
-                    if (video.effectiveYoutubeId != null || video.sourceType == 'youtube')
-                      Padding(
-                        padding: const EdgeInsets.only(right: 6),
-                        child: OutlinedButton.icon(
-                          onPressed: () => _openExternalVideo(video),
-                          style: OutlinedButton.styleFrom(
-                            side: const BorderSide(color: Color(0xFFDC2626), width: 0.9),
-                            foregroundColor: const Color(0xFFDC2626),
-                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                          ),
-                          icon: const Icon(Icons.open_in_new_rounded, size: 14),
-                          label: Text(
-                            'ইউটিউব',
-                            style: AppTheme.bnStyle(fontSize: 11, fontWeight: FontWeight.bold),
-                          ),
-                        ),
-                      ),
-                    ElevatedButton.icon(
-                      onPressed: () {
-                        setState(() {
-                          _activeVideo = isPlayingThisVideo ? null : video;
-                        });
-                      },
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: isPlayingThisVideo ? Colors.red.shade600 : const Color(0xFFDC2626),
-                        foregroundColor: Colors.white,
-                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                        elevation: 0,
-                      ),
-                      icon: Icon(
-                        isPlayingThisVideo ? Icons.stop_rounded : Icons.play_arrow_rounded,
-                        size: 16,
-                        color: Colors.white,
-                      ),
-                      label: Text(
-                        isPlayingThisVideo ? 'প্লেয়ার বন্ধ' : 'ভিডিও দেখুন',
-                        style: AppTheme.bnStyle(fontSize: 11.5, fontWeight: FontWeight.bold, color: Colors.white),
-                      ),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-        ],
+        ),
       ),
+    );
+  }
+}
+
+class _InlineVideoPlayer extends StatefulWidget {
+  final VideoLectureModel video;
+  const _InlineVideoPlayer({super.key, required this.video});
+
+  @override
+  State<_InlineVideoPlayer> createState() => _InlineVideoPlayerState();
+}
+
+class _InlineVideoPlayerState extends State<_InlineVideoPlayer> {
+  late final WebViewController _controller;
+  bool _isLoading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = WebViewController()
+      ..setJavaScriptMode(JavaScriptMode.unrestricted)
+      ..setBackgroundColor(Colors.black)
+      ..setNavigationDelegate(
+        NavigationDelegate(
+          onPageFinished: (_) {
+            if (mounted) setState(() => _isLoading = false);
+          },
+        ),
+      );
+    if (_controller.platform is AndroidWebViewController) {
+      (_controller.platform as AndroidWebViewController).setMediaPlaybackRequiresUserGesture(false);
+    }
+
+    final v = widget.video;
+    final yId = v.effectiveYoutubeId;
+    if (yId != null && yId.isNotEmpty) {
+      final html = '''
+<!DOCTYPE html>
+<html>
+<head>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <style>html,body{margin:0;padding:0;width:100%;height:100%;background:#000;overflow:hidden;}iframe{width:100%;height:100%;border:0;}</style>
+</head>
+<body>
+  <iframe
+    src="https://www.youtube.com/embed/$yId?autoplay=1&playsinline=1&rel=0&modestbranding=1&origin=https://aincharcha.com"
+    allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share; fullscreen"
+    allowfullscreen>
+  </iframe>
+</body>
+</html>''';
+      _controller.loadHtmlString(html, baseUrl: 'https://aincharcha.com');
+    } else if (v.sourceType == 'upload' || v.videoUrl.toLowerCase().contains('.mp4')) {
+      final resolvedUrl = ApiEndpoints.resolveImageUrl(v.videoUrl);
+      final html = '''
+<!DOCTYPE html>
+<html>
+<head>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <style>html,body{margin:0;padding:0;width:100%;height:100%;background:#000;display:flex;align-items:center;justify-content:center;}video{width:100%;height:100%;object-fit:contain;background:#000;}</style>
+</head>
+<body>
+  <video controls autoplay playsinline controlsList="nodownload">
+    <source src="$resolvedUrl" type="video/mp4">
+  </video>
+</body>
+</html>''';
+      _controller.loadHtmlString(html, baseUrl: 'https://aincharcha.com');
+    } else {
+      final target = ApiEndpoints.resolveImageUrl(v.embedUrl);
+      _controller.loadRequest(Uri.parse(target));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Stack(
+      children: [
+        WebViewWidget(controller: _controller),
+        if (_isLoading)
+          const Center(
+            child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2.5),
+          ),
+      ],
     );
   }
 }

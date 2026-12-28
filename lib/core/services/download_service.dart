@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
@@ -62,14 +63,54 @@ class DownloadService {
         return item;
       }
 
-      final appDir = await getApplicationDocumentsDirectory();
-      final downloadsDir = Directory('${appDir.path}/aincharcha_downloads');
+      Directory downloadsDir;
+      if (Platform.isAndroid) {
+        final publicDownload = Directory('/storage/emulated/0/Download/Aincharcha');
+        Directory? resolvedDir;
+        try {
+          if (!await publicDownload.exists()) {
+            await publicDownload.create(recursive: true);
+          }
+          // Verify write access (Android 11+ Scoped Storage may allow exists() but block writes)
+          final probe = File('${publicDownload.path}/.probe_${DateTime.now().millisecondsSinceEpoch}');
+          await probe.writeAsString('1');
+          await probe.delete();
+          resolvedDir = publicDownload;
+        } catch (_) {
+          resolvedDir = null;
+        }
+        if (resolvedDir != null) {
+          downloadsDir = resolvedDir;
+        } else {
+          final extDir = await getExternalStorageDirectory() ?? await getApplicationDocumentsDirectory();
+          downloadsDir = Directory('${extDir.path}/Aincharcha');
+        }
+      } else {
+        final appDir = await getApplicationDocumentsDirectory();
+        downloadsDir = Directory('${appDir.path}/Aincharcha');
+      }
       if (!await downloadsDir.exists()) {
         await downloadsDir.create(recursive: true);
       }
 
-      // Preserve Bangla and alphanumeric letters in cleanTitle
-      final cleanTitle = title.replaceAll(RegExp(r'[^\w\u0980-\u09FF\s\.-]'), '_').trim();
+      // Preserve Bangla and alphanumeric letters in cleanTitle, and cap UTF-8 byte length
+      // to stay well below Android's 255-byte filename limit (Bangla chars are 3 bytes each).
+      String cleanTitle = title.replaceAll(RegExp(r'[^\w\u0980-\u09FF\s\.-]'), '_').trim();
+      if (utf8.encode(cleanTitle).length > 150) {
+        final buf = StringBuffer();
+        int byteCount = 0;
+        for (final rune in cleanTitle.runes) {
+          final ch = String.fromCharCode(rune);
+          final chBytes = utf8.encode(ch).length;
+          if (byteCount + chBytes > 150) break;
+          buf.write(ch);
+          byteCount += chBytes;
+        }
+        cleanTitle = buf.toString().trim();
+      }
+      if (cleanTitle.isEmpty) {
+        cleanTitle = 'audio';
+      }
 
       // Extract accurate file extension from remote URL or fallback to fileType
       String ext = '';

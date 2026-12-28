@@ -8,12 +8,16 @@ import '../../core/theme/app_theme.dart';
 import '../../core/api/api_client.dart';
 import '../../core/services/offline_sync_service.dart';
 import '../../core/utils/bn_formatter.dart';
-import '../../core/widgets/app_html_view.dart';
+import '../../core/utils/tts_helper.dart';
 import '../../core/widgets/app_empty_state.dart';
+import '../../core/widgets/category_progress_bar.dart';
+import '../../core/widgets/highlightable_text_view.dart';
+import '../../core/widgets/study_action_row.dart';
+import '../../core/widgets/voice_search_field.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/theme_provider.dart';
 import '../../providers/shell_navigation_provider.dart';
-import '../wallet/wallet_screen.dart';
+import '../../core/widgets/packages_unlock_card.dart';
 
 class BroadQuestionsScreen extends StatefulWidget {
   final int? initialSubjectId;
@@ -30,15 +34,21 @@ class _BroadQuestionsScreenState extends State<BroadQuestionsScreen> {
   Map<String, dynamic>? _selectedSubject;
   String _topicSearch = '';
   String _questionSearch = '';
+  String _selectedExamTrack = 'all';
+  bool _showFavoritesOnly = false;
+  bool _highlightMode = false;
   final _searchController = TextEditingController();
+  final _topicSearchController = TextEditingController();
 
   bool _isLoadingLive = false;
   List<dynamic> _liveQuestions = [];
   int? _expandedId;
+  final TtsHelper _tts = TtsHelper();
 
   @override
   void initState() {
     super.initState();
+    _tts.addListener(_onTtsChanged);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final syncService = Provider.of<OfflineSyncService>(context, listen: false);
       syncService.refreshSubjectsLive();
@@ -55,9 +65,16 @@ class _BroadQuestionsScreenState extends State<BroadQuestionsScreen> {
     });
   }
 
+  void _onTtsChanged() {
+    if (mounted) setState(() {});
+  }
+
   @override
   void dispose() {
+    _tts.removeListener(_onTtsChanged);
+    _tts.dispose();
     _searchController.dispose();
+    _topicSearchController.dispose();
     super.dispose();
   }
 
@@ -97,19 +114,26 @@ class _BroadQuestionsScreenState extends State<BroadQuestionsScreen> {
         _liveQuestions = initialList;
         _isLoadingLive = initialList.isEmpty;
       });
+      Provider.of<ShellNavigationProvider>(context, listen: false).setLocalSubPageActive(true);
     }
 
     // Background silent refresh (updates cache & UI without blocking or delay)
     _fetchLiveQuestions(subjectId);
   }
 
-  Future<void> _fetchLiveQuestions(int subjectId) async {
-    if (_liveQuestions.isEmpty) {
+  Future<void> _fetchLiveQuestions(int subjectId, {bool forceRefresh = false}) async {
+    if (_liveQuestions.isEmpty && mounted) {
       setState(() => _isLoadingLive = true);
     }
     try {
-      final res = await ApiClient.dio.get('/study/broad-questions', queryParameters: {'category_id': subjectId, 'refresh': '1'});
-      if (res.data['success'] == true) {
+      final res = await ApiClient.dio.get(
+        '/study/broad-questions',
+        queryParameters: {
+          'category_id': subjectId,
+          if (forceRefresh) 'refresh': '1',
+        },
+      );
+      if (res.data is Map && res.data['success'] == true) {
         final data = res.data['broad_questions'];
         final list = (data is Map && data['data'] is List) ? data['data'] : (data is List ? data : []);
         _cachedSubjectBroadQuestions[subjectId] = list;
@@ -168,9 +192,17 @@ class _BroadQuestionsScreenState extends State<BroadQuestionsScreen> {
 
     final nav = Provider.of<ShellNavigationProvider>(context, listen: false);
 
-    // Sync local state to global provider so main_shell doesn't intercept the back button
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      nav.setLocalSubPageActive(_selectedSubject != null);
+      if (!mounted) return;
+      if (_selectedSubject != null && widget.initialSubjectId == null) {
+        nav.setLocalBackHandler(() {
+          if (mounted) {
+            setState(() => _selectedSubject = null);
+          }
+        });
+      } else {
+        nav.setLocalBackHandler(null);
+      }
     });
 
     return PopScope(
@@ -212,23 +244,46 @@ class _BroadQuestionsScreenState extends State<BroadQuestionsScreen> {
       children: [
         Padding(
           padding: const EdgeInsets.fromLTRB(12, 10, 12, 6),
-          child: TextField(
-            onChanged: (v) => setState(() => _topicSearch = v.trim()),
-            style: AppTheme.bnStyle(fontSize: 12.5),
-            decoration: InputDecoration(
-              hintText: 'আইনের বিষয় বা টপিক অনুসন্ধান করুন...',
-              prefixIcon: const Icon(Icons.search_rounded, size: 18),
-              contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-              filled: true,
-              fillColor: isDark ? const Color(0xFF1E293B) : Colors.white,
-            ),
+          child: VoiceSearchField(
+            controller: _topicSearchController,
+            hintText: 'আইনের বিষয় বা টপিক অনুসন্ধান করুন...',
+            isDark: isDark,
+            onChanged: (v) => setState(() => _topicSearch = v),
+          ),
+        ),
+        SizedBox(
+          height: 36,
+          child: ListView(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            children: [
+              for (final track in const [
+                {'key': 'all', 'label': 'সব'},
+                {'key': 'constable_to_asi', 'label': 'কনস্টেবল → এএসআই'},
+                {'key': 'asi_to_si', 'label': 'এএসআই → এসআই'},
+                {'key': 'constable_to_atsi', 'label': 'কনস্টেবল → এটিএসআই'},
+              ])
+                Padding(
+                  padding: const EdgeInsets.only(right: 6),
+                  child: ChoiceChip(
+                    label: Text(track['label']!, style: AppTheme.bnStyle(fontSize: 11, fontWeight: FontWeight.w600, color: _selectedExamTrack == track['key'] ? Colors.white : (isDark ? Colors.white70 : Colors.black87))),
+                    selected: _selectedExamTrack == track['key'],
+                    selectedColor: const Color(0xFF0D9488),
+                    backgroundColor: isDark ? const Color(0xFF1E293B) : Colors.white,
+                    onSelected: (_) => setState(() => _selectedExamTrack = track['key']!),
+                    visualDensity: VisualDensity.compact,
+                  ),
+                ),
+            ],
           ),
         ),
         Expanded(
           child: subjects.isEmpty
-              ? Center(
-                  child: Text('কোনো বিষয় পাওয়া যায়নি', style: AppTheme.bnStyle(fontSize: 12, color: Colors.grey)),
-                )
+              ? (syncService.isSyncing
+                  ? const Center(child: CircularProgressIndicator(strokeWidth: 2))
+                  : Center(
+                      child: Text('কোনো বিষয় পাওয়া যায়নি', style: AppTheme.bnStyle(fontSize: 12, color: Colors.grey)),
+                    ))
               : RefreshIndicator(
                   onRefresh: () async {
                     await syncService.refreshSubjectsLive();
@@ -327,6 +382,19 @@ class _BroadQuestionsScreenState extends State<BroadQuestionsScreen> {
                                       ),
                                     ),
                                   ),
+                                  Builder(
+                                    builder: (_) {
+                                      final subjId = BnFormatter.parseInt(sub['id']);
+                                      final subjItems = syncService.broadQuestions.where((b) => BnFormatter.parseInt(b['category_id']) == subjId);
+                                      final readCnt = subjItems.where((b) => syncService.isRead('broad', BnFormatter.parseInt(b['id']))).length;
+                                      return CategoryProgressBar(
+                                        readCount: readCnt,
+                                        totalCount: count,
+                                        accentColor: color,
+                                        isDark: isDark,
+                                      );
+                                    },
+                                  ),
                                 ],
                               ),
                             ),
@@ -355,25 +423,35 @@ class _BroadQuestionsScreenState extends State<BroadQuestionsScreen> {
         : (_cachedSubjectBroadQuestions[subId] ?? syncService.getBroadQuestionsBySubject(categoryId: subId));
 
     final allQuestions = baseList.where((b) {
+      if (_selectedExamTrack != 'all') {
+        final ex = (b['exam_name'] ?? '').toString();
+        if (!ex.contains(_selectedExamTrack)) return false;
+      }
+      if (_showFavoritesOnly && !syncService.isLocalFavorite('broad', BnFormatter.parseInt(b['id']))) {
+        return false;
+      }
       if (_questionSearch.isEmpty) return true;
       final q = (b['question'] ?? '').toString().toLowerCase();
       final a = (b['answer'] ?? '').toString().toLowerCase();
       return q.contains(_questionSearch.toLowerCase()) || a.contains(_questionSearch.toLowerCase());
     }).toList();
 
-    // Plan Access & Preview Wall Check
+    // Plan Access & Dynamic Sub-Module Free/Paid Limit Check
     final authUser = Provider.of<AuthProvider>(context, listen: false).user;
     final bool isPremiumEnforced = authUser?.appPremiumEnforced ?? true;
-    final bool hasFullAccess = !isPremiumEnforced || (authUser?.hasActivePlan == true);
+    final modCfg = syncService.platformInfo['module_limits']?['broad'];
+    final bool isModulePaid = (modCfg is Map) ? (modCfg['is_paid'] == true) : false;
+    final int freeLimit = (modCfg is Map) ? (int.tryParse(modCfg['free_limit']?.toString() ?? '') ?? 15) : 15;
+    final bool hasFullAccess = !isPremiumEnforced || !isModulePaid || (authUser?.hasActivePlan == true);
 
-    final questions = hasFullAccess ? allQuestions : allQuestions.take(15).toList();
-    final bool showUnlockCard = !hasFullAccess && (allQuestions.length > 15);
+    final questions = hasFullAccess ? allQuestions : allQuestions.take(freeLimit).toList();
+    final bool showUnlockCard = !hasFullAccess && (allQuestions.length > freeLimit);
 
     // Group by chapters
     final chapters = syncService.getChaptersBySubject(subId);
     final Map<int, String> chapterNames = {
       for (var c in chapters)
-        BnFormatter.parseInt(c['id']): (c['name'] ?? c['title'] ?? 'অধ্যায় ${c['chapter_no'] ?? ''}').toString()
+        BnFormatter.parseInt(c['id']): (c['name'] ?? c['title'] ?? '${c['number'] ?? ''} ${c['heading'] ?? ''}'.trim()).toString()
     };
 
     final Map<String, List<dynamic>> grouped = {};
@@ -425,31 +503,105 @@ class _BroadQuestionsScreenState extends State<BroadQuestionsScreen> {
                   overflow: TextOverflow.ellipsis,
                 ),
               ),
+              const SizedBox(width: 6),
+              FavoriteFilterButton(
+                showFavoritesOnly: _showFavoritesOnly,
+                onToggle: () => setState(() => _showFavoritesOnly = !_showFavoritesOnly),
+              ),
+              const SizedBox(width: 4),
+              InkWell(
+                onTap: () => setState(() => _highlightMode = !_highlightMode),
+                borderRadius: BorderRadius.circular(16),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: _highlightMode ? Colors.amber.withValues(alpha: 0.28) : Colors.grey.withValues(alpha: 0.12),
+                    borderRadius: BorderRadius.circular(16),
+                    border: Border.all(
+                      color: _highlightMode ? Colors.amber.shade700 : Colors.grey.withValues(alpha: 0.3),
+                      width: 0.8,
+                    ),
+                  ),
+                  child: Icon(
+                    Icons.border_color_rounded,
+                    size: 14,
+                    color: _highlightMode ? Colors.amber.shade900 : Colors.grey,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 4),
+              InkWell(
+                onTap: () => _tts.toggleVoiceMode(),
+                borderRadius: BorderRadius.circular(16),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: _tts.voiceModeEnabled
+                        ? const Color(0xFF059669).withValues(alpha: 0.16)
+                        : Colors.grey.withValues(alpha: 0.12),
+                    borderRadius: BorderRadius.circular(16),
+                    border: Border.all(
+                      color: _tts.voiceModeEnabled ? const Color(0xFF059669) : Colors.grey.withValues(alpha: 0.35),
+                      width: 0.8,
+                    ),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        _tts.voiceModeEnabled ? Icons.volume_up_rounded : Icons.volume_off_rounded,
+                        size: 14,
+                        color: _tts.voiceModeEnabled ? const Color(0xFF059669) : Colors.grey,
+                      ),
+                      const SizedBox(width: 4),
+                      Text(
+                        _tts.voiceModeEnabled ? 'ভয়েস ON' : 'ভয়েস OFF',
+                        style: AppTheme.bnStyle(
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w700,
+                          color: _tts.voiceModeEnabled ? const Color(0xFF059669) : Colors.grey,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
             ],
           ),
         ),
         Padding(
           padding: const EdgeInsets.fromLTRB(12, 10, 12, 6),
-          child: TextField(
+          child: VoiceSearchField(
             controller: _searchController,
-            onChanged: (v) => setState(() => _questionSearch = v.trim()),
-            style: AppTheme.bnStyle(fontSize: 12.5),
-            decoration: InputDecoration(
-              hintText: 'রচনামূলক প্রশ্ন বা উত্তর খুঁজুন...',
-              prefixIcon: const Icon(Icons.search_rounded, size: 18),
-              suffixIcon: _questionSearch.isNotEmpty
-                  ? IconButton(
-                      icon: const Icon(Icons.clear, size: 16),
-                      onPressed: () {
-                        _searchController.clear();
-                        setState(() => _questionSearch = '');
-                      },
-                    )
-                  : null,
-              contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-              filled: true,
-              fillColor: isDark ? const Color(0xFF1E293B) : Colors.white,
-            ),
+            hintText: 'রচনামূলক প্রশ্ন বা উত্তর খুঁজুন...',
+            isDark: isDark,
+            onChanged: (v) => setState(() => _questionSearch = v),
+          ),
+        ),
+        SizedBox(
+          height: 36,
+          child: ListView(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            children: [
+              for (final track in const [
+                {'key': 'all', 'label': 'সব'},
+                {'key': 'constable_to_asi', 'label': 'কনস্টেবল → এএসআই'},
+                {'key': 'asi_to_si', 'label': 'এএসআই → এসআই'},
+                {'key': 'constable_to_atsi', 'label': 'কনস্টেবল → এটিএসআই'},
+              ])
+                Padding(
+                  padding: const EdgeInsets.only(right: 6),
+                  child: ChoiceChip(
+                    label: Text(track['label']!, style: AppTheme.bnStyle(fontSize: 11, fontWeight: FontWeight.w600, color: _selectedExamTrack == track['key'] ? Colors.white : (isDark ? Colors.white70 : Colors.black87))),
+                    selected: _selectedExamTrack == track['key'],
+                    selectedColor: const Color(0xFF0D9488),
+                    backgroundColor: isDark ? const Color(0xFF1E293B) : Colors.white,
+                    onSelected: (_) => setState(() => _selectedExamTrack = track['key']!),
+                    visualDensity: VisualDensity.compact,
+                  ),
+                ),
+            ],
           ),
         ),
         if (_isLoadingLive && baseList.isEmpty)
@@ -461,103 +613,68 @@ class _BroadQuestionsScreenState extends State<BroadQuestionsScreen> {
           Expanded(
             child: AppEmptyState(
               defaultMessage: 'এই বিষয়ের অধীনে কোনো রচনামূলক প্রশ্ন পাওয়া যায়নি।',
-              onRetry: _selectedSubject != null ? () => _fetchLiveQuestions(_selectedSubject!['id']) : null,
+              onRetry: _selectedSubject != null ? () => _fetchLiveQuestions(subId, forceRefresh: true) : null,
             ),
           )
         else
           Expanded(
             child: RefreshIndicator(
-              onRefresh: () => _fetchLiveQuestions(subId),
+              onRefresh: () => _fetchLiveQuestions(subId, forceRefresh: true),
               child: ListView.builder(
                 padding: const EdgeInsets.fromLTRB(12, 4, 12, 80),
                 physics: const AlwaysScrollableScrollPhysics(parent: BouncingScrollPhysics()),
                 itemCount: grouped.keys.length + (showUnlockCard ? 1 : 0),
               itemBuilder: (ctx, chIndex) {
                 if (chIndex == grouped.keys.length && showUnlockCard) {
-                  return Container(
-                    margin: const EdgeInsets.only(top: 10, bottom: 20),
-                    padding: const EdgeInsets.all(16),
-                    decoration: BoxDecoration(
-                      gradient: LinearGradient(
-                        colors: isDark
-                            ? [const Color(0xFF1E293B), const Color(0xFF0F172A)]
-                            : [const Color(0xFFF0FDF4), const Color(0xFFDCFCE7)],
-                      ),
-                      borderRadius: BorderRadius.circular(14),
-                      border: Border.all(color: const Color(0xFF0D9488).withValues(alpha: 0.3)),
-                    ),
-                    child: Column(
-                      children: [
-                        const Icon(Icons.lock_rounded, size: 36, color: Color(0xFF0D9488)),
-                        const SizedBox(height: 6),
-                        Text(
-                          'আরও ${BnFormatter.toBnNumber((allQuestions.length - 15).toString())}টি প্রশ্ন পড়তে প্যাকেজ সক্রিয় করুন',
-                          textAlign: TextAlign.center,
-                          style: AppTheme.bnStyle(fontSize: 13.5, fontWeight: FontWeight.bold, color: const Color(0xFF0F766E)),
-                        ),
-                        const SizedBox(height: 4),
-                        Text(
-                          'ফ্রি প্রিভিউ হিসেবে প্রথম ১৫টি প্রশ্ন উন্মুক্ত রয়েছে। পূর্ণাঙ্গ প্রশ্ন পড়তে প্যাকেজ কিনুন।',
-                          textAlign: TextAlign.center,
-                          style: AppTheme.bnStyle(fontSize: 11, color: isDark ? Colors.white70 : Colors.black87),
-                        ),
-                        const SizedBox(height: 12),
-                        ElevatedButton.icon(
-                          onPressed: () {
-                            Navigator.push(context, MaterialPageRoute(builder: (_) => const WalletScreen()));
-                          },
-                          icon: const Icon(Icons.workspace_premium_rounded, size: 18),
-                          label: Text('প্যাকেজ দেখুন ও আনলক করুন', style: AppTheme.bnStyle(fontSize: 12.5, fontWeight: FontWeight.bold, color: Colors.white)),
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: const Color(0xFF0D9488),
-                            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
-                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                          ),
-                        ),
-                      ],
-                    ),
+                  return PackagesUnlockCard(
+                    title: 'আরও ${BnFormatter.toBnNumber((allQuestions.length - 15).toString())}টি প্রশ্ন পড়তে প্যাকেজ সক্রিয় করুন',
+                    subtitle: 'ফ্রি প্রিভিউ হিসেবে প্রথম ১৫টি প্রশ্ন উন্মুক্ত রয়েছে। পূর্ণাঙ্গ প্রশ্ন পড়তে প্যাকেজ কিনুন।',
+                    accentColor: const Color(0xFF0D9488),
+                    isDark: isDark,
                   );
                 }
                 final chTitle = grouped.keys.elementAt(chIndex);
                 final chQuestions = grouped[chTitle]!;
 
-                return Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Container(
-                      margin: const EdgeInsets.only(top: 8, bottom: 6),
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                      decoration: BoxDecoration(
-                        color: isDark ? const Color(0xFF1E293B) : const Color(0xFFF1F5F9),
-                        borderRadius: BorderRadius.circular(8),
-                        border: Border.all(
-                          color: isDark ? AppColors.darkCardBorder : AppColors.lightCardBorder,
-                          width: 0.8,
+                return Container(
+                  margin: const EdgeInsets.only(bottom: 8),
+                  decoration: BoxDecoration(
+                    color: isDark ? AppColors.darkSurface : Colors.white,
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(
+                      color: isDark ? AppColors.darkCardBorder : AppColors.lightCardBorder,
+                      width: 0.8,
+                    ),
+                  ),
+                  child: Theme(
+                    data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
+                    child: ExpansionTile(
+                      initiallyExpanded: _questionSearch.isNotEmpty,
+                      tilePadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
+                      childrenPadding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
+                      leading: const Icon(Icons.folder_outlined, size: 18, color: Color(0xFF0D9488)),
+                      title: Text(
+                        chTitle,
+                        style: AppTheme.bnStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.bold,
+                          color: const Color(0xFF0D9488),
                         ),
                       ),
-                      child: Row(
-                        children: [
-                          Icon(Icons.folder_outlined, size: 14, color: const Color(0xFF0D9488)),
-                          const SizedBox(width: 6),
-                          Expanded(
-                            child: Text(
-                              chTitle,
-                              style: AppTheme.bnStyle(
-                                fontSize: 11.5,
-                                fontWeight: FontWeight.bold,
-                                color: const Color(0xFF0D9488),
-                              ),
-                            ),
-                          ),
-                          Text(
-                            '${BnFormatter.toBn(chQuestions.length)} টি',
-                            style: AppTheme.bnStyle(fontSize: 10, color: Colors.grey),
-                          ),
-                        ],
+                      trailing: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF0D9488).withValues(alpha: 0.10),
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        child: Text(
+                          '${BnFormatter.toBn(chQuestions.length)} টি',
+                          style: AppTheme.bnStyle(fontSize: 11, fontWeight: FontWeight.bold, color: const Color(0xFF0D9488)),
+                        ),
                       ),
+                      children: chQuestions.asMap().entries.map((entry) => _buildQuestionCard(entry.key + 1, entry.value, isDark)).toList(),
                     ),
-                    ...chQuestions.asMap().entries.map((entry) => _buildQuestionCard(entry.key + 1, entry.value, isDark)),
-                  ],
+                  ),
                 );
               },
             ),
@@ -571,9 +688,15 @@ class _BroadQuestionsScreenState extends State<BroadQuestionsScreen> {
     final id = BnFormatter.parseInt(q['id']);
     final title = (q['question'] ?? q['title'] ?? q['name'] ?? '').toString();
     final content = (q['answer'] ?? q['content'] ?? q['description'] ?? '').toString();
+    final note = (q['note'] ?? '').toString().trim();
+    final examYear = (q['exam_year'] ?? '').toString().trim();
+    final importance = BnFormatter.parseInt(q['importance']);
+    final stars = importance >= 3 ? '★★★' : (importance == 2 ? '★★' : (importance == 1 ? '★' : ''));
     final isExpanded = _expandedId == id;
+    final cardKey = GlobalKey();
 
     return Container(
+      key: cardKey,
       margin: const EdgeInsets.only(bottom: 6),
       decoration: BoxDecoration(
         color: isDark ? AppColors.darkSurface : Colors.white,
@@ -589,9 +712,21 @@ class _BroadQuestionsScreenState extends State<BroadQuestionsScreen> {
         children: [
           InkWell(
             onTap: () {
+              final willExpand = !isExpanded;
               setState(() {
-                _expandedId = isExpanded ? null : id;
+                _expandedId = willExpand ? id : null;
               });
+              if (willExpand) {
+                if (_tts.voiceModeEnabled) {
+                  _tts.toggleSpeak(id, title, content);
+                }
+                WidgetsBinding.instance.addPostFrameCallback((_) {
+                  final ctx = cardKey.currentContext;
+                  if (ctx != null) {
+                    Scrollable.ensureVisible(ctx, alignment: 0.05, duration: const Duration(milliseconds: 280), curve: Curves.easeOut);
+                  }
+                });
+              }
             },
             borderRadius: BorderRadius.circular(10),
             child: Padding(
@@ -615,15 +750,49 @@ class _BroadQuestionsScreenState extends State<BroadQuestionsScreen> {
                   ),
                   const SizedBox(width: 8),
                   Expanded(
-                    child: Text(
-                      title,
-                      style: AppTheme.bnStyle(
-                        fontWeight: FontWeight.bold,
-                        fontSize: 12.5,
-                        color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
-                      ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        if (stars.isNotEmpty || examYear.isNotEmpty)
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 3),
+                            child: Wrap(
+                              spacing: 6,
+                              runSpacing: 2,
+                              children: [
+                                if (stars.isNotEmpty)
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                                    decoration: BoxDecoration(
+                                      color: Colors.amber.withValues(alpha: 0.16),
+                                      borderRadius: BorderRadius.circular(4),
+                                    ),
+                                    child: Text(stars, style: const TextStyle(fontSize: 10, color: Colors.amber, fontWeight: FontWeight.bold)),
+                                  ),
+                                if (examYear.isNotEmpty)
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                                    decoration: BoxDecoration(
+                                      color: const Color(0xFF0D9488).withValues(alpha: 0.10),
+                                      borderRadius: BorderRadius.circular(4),
+                                    ),
+                                    child: Text(BnFormatter.toBnNumber(examYear), style: AppTheme.bnStyle(fontSize: 9.5, color: const Color(0xFF0D9488), fontWeight: FontWeight.w600)),
+                                  ),
+                              ],
+                            ),
+                          ),
+                        Text(
+                          title,
+                          style: AppTheme.bnStyle(
+                            fontWeight: FontWeight.bold,
+                            fontSize: 15.5,
+                            color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
+                          ),
+                        ),
+                      ],
                     ),
                   ),
+                  const SizedBox(width: 6),
                   AnimatedRotation(
                     turns: isExpanded ? 0.5 : 0.0,
                     duration: const Duration(milliseconds: 250),
@@ -647,10 +816,72 @@ class _BroadQuestionsScreenState extends State<BroadQuestionsScreen> {
                       ),
                       Padding(
                         padding: const EdgeInsets.all(10),
-                        child: AppHtmlView(
-                          html: content,
-                          isDark: isDark,
-                          fontSize: 13.0,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            if (note.isNotEmpty)
+                              Container(
+                                margin: const EdgeInsets.only(bottom: 8),
+                                padding: const EdgeInsets.all(8),
+                                decoration: BoxDecoration(
+                                  color: Colors.amber.withValues(alpha: isDark ? 0.12 : 0.10),
+                                  borderRadius: BorderRadius.circular(8),
+                                  border: Border.all(color: Colors.amber.withValues(alpha: 0.35), width: 0.8),
+                                ),
+                                child: Text(
+                                  note,
+                                  style: AppTheme.bnStyle(
+                                    fontSize: 14.0,
+                                    color: isDark ? Colors.amber.shade200 : Colors.brown.shade800,
+                                    fontWeight: FontWeight.w500,
+                                  ),
+                                ),
+                              ),
+                            if (_tts.voiceModeEnabled)
+                              Padding(
+                                padding: const EdgeInsets.only(bottom: 8),
+                                child: Align(
+                                  alignment: Alignment.centerLeft,
+                                  child: ElevatedButton.icon(
+                                    onPressed: () => _tts.toggleSpeak(id, title, content),
+                                    icon: Icon(
+                                      (_tts.isSpeaking && _tts.speakingId == id)
+                                          ? Icons.stop_rounded
+                                          : Icons.play_arrow_rounded,
+                                      size: 16,
+                                    ),
+                                    label: Text(
+                                      (_tts.isSpeaking && _tts.speakingId == id) ? 'থামুন' : 'উত্তর শুনুন',
+                                      style: AppTheme.bnStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: Colors.white),
+                                    ),
+                                    style: ElevatedButton.styleFrom(
+                                      backgroundColor: (_tts.isSpeaking && _tts.speakingId == id)
+                                          ? Colors.redAccent
+                                          : const Color(0xFF059669),
+                                      foregroundColor: Colors.white,
+                                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                                      minimumSize: Size.zero,
+                                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            HighlightableTextView(
+                              moduleKey: 'broad',
+                              itemId: id,
+                              html: content,
+                              isDark: isDark,
+                              highlightMode: _highlightMode,
+                              fontSize: 16.0,
+                            ),
+                            const SizedBox(height: 10),
+                            StudyActionRow(
+                              moduleKey: 'broad',
+                              reportType: 'broad_question',
+                              itemId: id,
+                              itemTitle: title,
+                            ),
+                          ],
                         ),
                       ),
                     ],

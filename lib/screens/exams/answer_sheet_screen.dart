@@ -358,10 +358,10 @@ class _AnswerSheetScreenState extends State<AnswerSheetScreen> {
                 child: Text(
                   question,
                   style: AppTheme.bnStyle(
-                    fontSize: 12.5,
+                    fontSize: 15.5,
                     fontWeight: FontWeight.bold,
                     color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
-                    height: 1.35,
+                    height: 1.45,
                   ),
                 ),
               ),
@@ -373,7 +373,7 @@ class _AnswerSheetScreenState extends State<AnswerSheetScreen> {
                       color: Colors.grey.withValues(alpha: 0.1),
                       borderRadius: BorderRadius.circular(4),
                     ),
-                    child: Text('ছেড়ে দেওয়া', style: AppTheme.bnStyle(fontSize: 9, color: Colors.grey)),
+                    child: Text('ছেড়ে দেওয়া', style: AppTheme.bnStyle(fontSize: 10.0, color: Colors.grey)),
                   )
                 else if (isCorrect)
                   const Icon(Icons.check_circle_rounded, size: 16, color: Color(0xFF059669))
@@ -411,15 +411,15 @@ class _AnswerSheetScreenState extends State<AnswerSheetScreen> {
                       const SizedBox(width: 4),
                       Text(
                         'ব্যাখ্যা ও তথ্যসূত্র:',
-                        style: AppTheme.bnStyle(fontWeight: FontWeight.bold, fontSize: 10.5, color: AppColors.success),
+                        style: AppTheme.bnStyle(fontWeight: FontWeight.bold, fontSize: 12.5, color: AppColors.success),
                       ),
                     ],
                   ),
-                  const SizedBox(height: 3),
+                  const SizedBox(height: 4),
                   AppHtmlView(
                     html: explanation,
                     isDark: isDark,
-                    fontSize: 11.5,
+                    fontSize: 16.0,
                   ),
                 ],
               ),

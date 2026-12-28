@@ -1,14 +1,15 @@
 import 'dart:io';
-import 'package:audioplayers/audioplayers.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../../core/api/api_client.dart';
 import '../../core/api/api_endpoints.dart';
+import '../../core/services/audio_lecture_player_service.dart';
 import '../../core/services/offline_sync_service.dart';
 import '../../core/services/storage_service.dart';
 import '../../core/theme/app_colors.dart';
+import '../../core/widgets/voice_search_field.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/bn_formatter.dart';
 import '../../core/widgets/app_dialog.dart';
@@ -18,6 +19,7 @@ import '../../providers/download_provider.dart';
 import '../../providers/shell_navigation_provider.dart';
 import '../../providers/theme_provider.dart';
 import '../../widgets/app_top_bar.dart';
+import '../wallet/wallet_screen.dart';
 
 class AudioLecturesScreen extends StatefulWidget {
   final int? initialSubjectId;
@@ -35,43 +37,19 @@ class _AudioLecturesScreenState extends State<AudioLecturesScreen> {
   Map<String, dynamic>? _selectedSubject;
   int? _selectedChapterId; // null = all chapters, 0 = general lectures, >0 = specific chapter
   String _searchQuery = '';
+  final TextEditingController _searchCtrl = TextEditingController();
 
-  // Active playing audio state with real AudioPlayer
-  final AudioPlayer _audioPlayer = AudioPlayer();
-  AudioLectureModel? _playingAudio;
-  bool _isPlaying = false;
-  Duration _duration = Duration.zero;
-  Duration _position = Duration.zero;
+  // Shared singleton background audio player service
+  final AudioLecturePlayerService _playerService = AudioLecturePlayerService.instance;
+
+  void _onPlayerServiceChanged() {
+    if (mounted) setState(() {});
+  }
 
   @override
   void initState() {
     super.initState();
-
-    // Attach Audio Player Listeners for Real Sound, Duration & Seeking
-    _audioPlayer.onDurationChanged.listen((d) {
-      if (mounted) setState(() => _duration = d);
-    });
-
-    _audioPlayer.onPositionChanged.listen((p) {
-      if (mounted) setState(() => _position = p);
-    });
-
-    _audioPlayer.onPlayerStateChanged.listen((state) {
-      if (mounted) {
-        setState(() {
-          _isPlaying = state == PlayerState.playing;
-        });
-      }
-    });
-
-    _audioPlayer.onPlayerComplete.listen((_) {
-      if (mounted) {
-        setState(() {
-          _isPlaying = false;
-          _position = Duration.zero;
-        });
-      }
-    });
+    _playerService.addListener(_onPlayerServiceChanged);
 
     // 0ms INSTANT LOAD: Load cached audios immediately from storage before any network request
     final cached = StorageService.getCachedAudioLectures();
@@ -104,7 +82,8 @@ class _AudioLecturesScreenState extends State<AudioLecturesScreen> {
 
   @override
   void dispose() {
-    _audioPlayer.dispose();
+    _playerService.removeListener(_onPlayerServiceChanged);
+    _searchCtrl.dispose();
     super.dispose();
   }
 
@@ -196,35 +175,10 @@ class _AudioLecturesScreenState extends State<AudioLecturesScreen> {
 
   Future<void> _toggleAudioPlay(AudioLectureModel audio, String localPath) async {
     try {
-      if (_playingAudio?.id == audio.id) {
-        if (_isPlaying) {
-          await _audioPlayer.pause();
-        } else {
-          await _audioPlayer.resume();
-        }
-        return;
-      }
-
-      await _audioPlayer.stop();
-      setState(() {
-        _playingAudio = audio;
-        _isPlaying = false;
-        _position = Duration.zero;
-        _duration = Duration.zero;
-      });
-
-      final resolvedUrl = ApiEndpoints.resolveImageUrl(audio.fileUrl);
-
-      if (kIsWeb) {
-        await _audioPlayer.play(UrlSource(resolvedUrl));
-      } else {
-        final file = File(localPath);
-        if (await file.exists() && await file.length() > 0) {
-          await _audioPlayer.play(DeviceFileSource(localPath));
-        } else {
-          await _audioPlayer.play(UrlSource(resolvedUrl));
-        }
-      }
+      await _playerService.toggleOrPlay(
+        audio,
+        playlist: _filteredAudios,
+      );
     } catch (e) {
       if (mounted) {
         AppDialog.showError(
@@ -237,13 +191,7 @@ class _AudioLecturesScreenState extends State<AudioLecturesScreen> {
   }
 
   Future<void> _stopAudio() async {
-    await _audioPlayer.stop();
-    setState(() {
-      _playingAudio = null;
-      _isPlaying = false;
-      _position = Duration.zero;
-      _duration = Duration.zero;
-    });
+    await _playerService.stop();
   }
 
   // --- PACKAGE UNLOCK MODAL ---
@@ -344,7 +292,7 @@ class _AudioLecturesScreenState extends State<AudioLecturesScreen> {
                         TextButton(
                           onPressed: () {
                             Navigator.pop(ctx);
-                            Provider.of<ShellNavigationProvider>(context, listen: false).switchTab(2);
+                            Provider.of<ShellNavigationProvider>(context, listen: false).pushSubPage(const WalletScreen(), title: 'ওয়ালেট ও রিচার্জ');
                           },
                           style: TextButton.styleFrom(
                             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
@@ -510,7 +458,7 @@ class _AudioLecturesScreenState extends State<AudioLecturesScreen> {
                                                   child: OutlinedButton.icon(
                                                     onPressed: () {
                                                       Navigator.pop(ctx);
-                                                      Provider.of<ShellNavigationProvider>(context, listen: false).switchTab(2);
+                                                      Provider.of<ShellNavigationProvider>(context, listen: false).pushSubPage(const WalletScreen(), title: 'ওয়ালেট ও রিচার্জ');
                                                     },
                                                     style: OutlinedButton.styleFrom(
                                                       side: const BorderSide(color: Color(0xFFD97706)),
@@ -554,13 +502,16 @@ class _AudioLecturesScreenState extends State<AudioLecturesScreen> {
         ? chapters.where((c) => c['subject_id'] == _selectedSubject!['id']).toList()
         : [];
 
-    // Freemium 15 Items Preview Limit
+    // Dynamic Sub-Module Free/Paid & Limit Check
     final bool isPremiumEnforced = authUser?.appPremiumEnforced ?? true;
-    final bool hasFullAccess = !isPremiumEnforced || (authUser?.hasActivePlan == true);
+    final modCfg = syncService.platformInfo['module_limits']?['audio'];
+    final bool isModulePaid = (modCfg is Map) ? (modCfg['is_paid'] == true) : false;
+    final int freeLimit = (modCfg is Map) ? (int.tryParse(modCfg['free_limit']?.toString() ?? '') ?? 15) : 15;
+    final bool hasFullAccess = !isPremiumEnforced || !isModulePaid || (authUser?.hasActivePlan == true);
 
     final currentAudioList = _filteredAudios;
-    final audiosToDisplay = hasFullAccess ? currentAudioList : currentAudioList.take(15).toList();
-    final bool showUnlockCard = !hasFullAccess && (currentAudioList.length > 15);
+    final audiosToDisplay = hasFullAccess ? currentAudioList : currentAudioList.take(freeLimit).toList();
+    final bool showUnlockCard = !hasFullAccess && (currentAudioList.length > freeLimit);
 
     return Scaffold(
       backgroundColor: isDark ? AppColors.darkBackground : AppColors.lightBackground,
@@ -578,36 +529,11 @@ class _AudioLecturesScreenState extends State<AudioLecturesScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 // Search Input
-                TextField(
-                  onChanged: (val) {
-                    setState(() {
-                      _searchQuery = val;
-                    });
-                  },
-                  style: AppTheme.bnStyle(
-                    fontSize: 12.5,
-                    color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
-                  ),
-                  decoration: InputDecoration(
-                    hintText: 'অডিও শিরোনাম, টপিক বা বিষয় দিয়ে খুঁজুন...',
-                    hintStyle: AppTheme.bnStyle(fontSize: 12, color: isDark ? AppColors.darkTextSecondary : Colors.grey),
-                    prefixIcon: Icon(Icons.search_rounded, size: 20, color: AppColors.primaryFor(isDark)),
-                    suffixIcon: _searchQuery.isNotEmpty
-                        ? IconButton(
-                            icon: const Icon(Icons.clear, size: 18),
-                            onPressed: () {
-                              setState(() {
-                                _searchQuery = '';
-                              });
-                            },
-                          )
-                        : null,
-                    isDense: true,
-                    filled: true,
-                    fillColor: isDark ? const Color(0xFF0F172A) : Colors.grey.shade100,
-                    contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
-                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide.none),
-                  ),
+                VoiceSearchField(
+                  controller: _searchCtrl,
+                  hintText: 'অডিও শিরোনাম, টপিক বা বিষয় দিয়ে খুঁজুন...',
+                  isDark: isDark,
+                  onChanged: (val) => setState(() => _searchQuery = val),
                 ),
 
                 // Breadcrumb Navigation
@@ -622,6 +548,7 @@ class _AudioLecturesScreenState extends State<AudioLecturesScreen> {
                               _selectedChapterId = null;
                             } else {
                               _selectedSubject = null;
+                              Provider.of<ShellNavigationProvider>(context, listen: false).setLocalBackHandler(null);
                             }
                           });
                         },
@@ -812,6 +739,14 @@ class _AudioLecturesScreenState extends State<AudioLecturesScreen> {
                   setState(() {
                     _selectedSubject = subj;
                     _selectedChapterId = null;
+                  });
+                  Provider.of<ShellNavigationProvider>(context, listen: false).setLocalBackHandler(() {
+                    if (mounted) {
+                      setState(() {
+                        _selectedSubject = null;
+                        _selectedChapterId = null;
+                      });
+                    }
                   });
                 },
                 borderRadius: BorderRadius.circular(12),
@@ -1055,7 +990,11 @@ class _AudioLecturesScreenState extends State<AudioLecturesScreen> {
     }
 
     final isCurrentlyDownloading = downloadProvider.isDownloading && downloadProvider.currentDownloadingTitle == audioTitleKey;
-    final isPlayingThisAudio = _playingAudio?.id == audio.id;
+    final isQueuedForDownload = downloadProvider.isQueued(audioTitleKey);
+    final isPlayingThisAudio = _playerService.currentAudio?.id == audio.id;
+    final isPlaying = _playerService.isPlaying;
+    final position = _playerService.position;
+    final duration = _playerService.duration;
 
     return AnimatedContainer(
       duration: const Duration(milliseconds: 250),
@@ -1107,7 +1046,7 @@ class _AudioLecturesScreenState extends State<AudioLecturesScreen> {
                 ),
                 child: Icon(
                   isPlayingThisAudio
-                      ? (_isPlaying ? Icons.graphic_eq_rounded : Icons.pause_rounded)
+                      ? (isPlaying ? Icons.graphic_eq_rounded : Icons.pause_rounded)
                       : Icons.headphones_rounded,
                   size: 19,
                   color: isPlayingThisAudio ? const Color(0xFF059669) : AppColors.primary,
@@ -1195,48 +1134,47 @@ class _AudioLecturesScreenState extends State<AudioLecturesScreen> {
                     ],
                   ),
                 ),
+              ] else if (isQueuedForDownload) ...[
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 6),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(Icons.hourglass_top_rounded, size: 15, color: Colors.amber),
+                      const SizedBox(width: 3),
+                      Text(
+                        'কিউতে',
+                        style: AppTheme.bnStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Colors.amber.shade700),
+                      ),
+                    ],
+                  ),
+                ),
               ] else if (needsUpdate) ...[
                 IconButton(
                   onPressed: () => _triggerDownload(audio, audioTitleKey),
-                  tooltip: 'আপডেট করুন',
-                  icon: const Icon(Icons.system_update_rounded, size: 20, color: Color(0xFFD97706)),
+                  tooltip: 'আপডেট ডাউনলোড করুন',
+                  style: IconButton.styleFrom(
+                    backgroundColor: AppColors.primary.withValues(alpha: 0.1),
+                    padding: const EdgeInsets.all(6),
+                  ),
+                  icon: Icon(Icons.download_rounded, size: 18, color: AppColors.primary),
                 ),
               ] else if (isDownloadedLocally) ...[
-                InkWell(
-                  onTap: () => _toggleAudioPlay(audio, existingDownload?.localPath ?? ''),
-                  borderRadius: BorderRadius.circular(20),
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                    decoration: BoxDecoration(
-                      color: isPlayingThisAudio
-                          ? Colors.red.shade600
-                          : const Color(0xFF059669),
-                      borderRadius: BorderRadius.circular(20),
-                      boxShadow: [
-                        BoxShadow(
-                          color: (isPlayingThisAudio ? Colors.red : const Color(0xFF059669)).withValues(alpha: 0.3),
-                          blurRadius: 4,
-                          offset: const Offset(0, 2),
-                        ),
-                      ],
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(
-                          isPlayingThisAudio
-                              ? (_isPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded)
-                              : Icons.play_arrow_rounded,
-                          size: 15,
-                          color: Colors.white,
-                        ),
-                        const SizedBox(width: 3),
-                        Text(
-                          isPlayingThisAudio ? (_isPlaying ? 'পজ' : 'প্লে') : 'শুনুন',
-                          style: AppTheme.bnStyle(fontSize: 10.5, fontWeight: FontWeight.bold, color: Colors.white),
-                        ),
-                      ],
-                    ),
+                IconButton(
+                  onPressed: () => _toggleAudioPlay(audio, existingDownload?.localPath ?? ''),
+                  tooltip: isPlayingThisAudio ? (isPlaying ? 'পজ' : 'প্লে') : 'শুনুন',
+                  style: IconButton.styleFrom(
+                    backgroundColor: isPlayingThisAudio
+                        ? Colors.red.shade600
+                        : const Color(0xFF059669),
+                    padding: const EdgeInsets.all(6),
+                  ),
+                  icon: Icon(
+                    isPlayingThisAudio
+                        ? (isPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded)
+                        : Icons.play_arrow_rounded,
+                    size: 18,
+                    color: Colors.white,
                   ),
                 ),
               ] else ...[
@@ -1267,16 +1205,98 @@ class _AudioLecturesScreenState extends State<AudioLecturesScreen> {
               ),
               child: Column(
                 children: [
-                  // Position & Duration Text
+                  // Position & Duration Text + Auto-Play + Speed Control
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
                       Text(
-                        _formatDuration(_position),
+                        _formatDuration(position),
                         style: AppTheme.bnStyle(fontSize: 10.5, fontWeight: FontWeight.bold, color: const Color(0xFF059669)),
                       ),
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          InkWell(
+                            onTap: _playerService.toggleAutoPlay,
+                            borderRadius: BorderRadius.circular(12),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                              decoration: BoxDecoration(
+                                color: _playerService.autoPlayEnabled
+                                    ? const Color(0xFF059669).withValues(alpha: 0.14)
+                                    : Colors.grey.withValues(alpha: 0.15),
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(
+                                    Icons.playlist_play_rounded,
+                                    size: 14,
+                                    color: _playerService.autoPlayEnabled ? const Color(0xFF059669) : Colors.grey,
+                                  ),
+                                  const SizedBox(width: 2),
+                                  Text(
+                                    _playerService.autoPlayEnabled ? 'অটো: চালু' : 'অটো: বন্ধ',
+                                    style: AppTheme.bnStyle(
+                                      fontSize: 10,
+                                      fontWeight: FontWeight.bold,
+                                      color: _playerService.autoPlayEnabled ? const Color(0xFF059669) : Colors.grey,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          PopupMenuButton<double>(
+                            tooltip: 'প্লেব্যাক স্পিড',
+                            initialValue: _playerService.playbackSpeed,
+                            onSelected: _playerService.setPlaybackSpeed,
+                            itemBuilder: (_) => AudioLecturePlayerService.speedOptions.map((spd) {
+                              final label = spd == spd.toInt().toDouble()
+                                  ? '${spd.toInt()}.0x'
+                                  : '${spd}x';
+                              return PopupMenuItem<double>(
+                                value: spd,
+                                height: 34,
+                                child: Text(
+                                  label,
+                                  style: AppTheme.bnStyle(
+                                    fontSize: 12,
+                                    fontWeight: spd == _playerService.playbackSpeed ? FontWeight.bold : FontWeight.normal,
+                                    color: spd == _playerService.playbackSpeed ? AppColors.primary : null,
+                                  ),
+                                ),
+                              );
+                            }).toList(),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                              decoration: BoxDecoration(
+                                color: AppColors.primary.withValues(alpha: 0.12),
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(Icons.speed_rounded, size: 13, color: AppColors.primary),
+                                  const SizedBox(width: 3),
+                                  Text(
+                                    '${_playerService.playbackSpeed}x',
+                                    style: AppTheme.bnStyle(
+                                      fontSize: 10,
+                                      fontWeight: FontWeight.bold,
+                                      color: AppColors.primary,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
                       Text(
-                        _formatDuration(_duration),
+                        _formatDuration(duration),
                         style: AppTheme.bnStyle(fontSize: 10.5, color: Colors.grey),
                       ),
                     ],
@@ -1290,16 +1310,16 @@ class _AudioLecturesScreenState extends State<AudioLecturesScreen> {
                       overlayShape: const RoundSliderOverlayShape(overlayRadius: 10),
                     ),
                     child: Slider(
-                      value: _position.inSeconds.toDouble().clamp(
+                      value: position.inSeconds.toDouble().clamp(
                             0.0,
-                            _duration.inSeconds.toDouble() > 0 ? _duration.inSeconds.toDouble() : 100.0,
+                            duration.inSeconds.toDouble() > 0 ? duration.inSeconds.toDouble() : 100.0,
                           ),
                       min: 0.0,
-                      max: _duration.inSeconds.toDouble() > 0 ? _duration.inSeconds.toDouble() : 100.0,
+                      max: duration.inSeconds.toDouble() > 0 ? duration.inSeconds.toDouble() : 100.0,
                       activeColor: const Color(0xFF059669),
                       inactiveColor: Colors.grey.withValues(alpha: 0.3),
                       onChanged: (val) {
-                        _audioPlayer.seek(Duration(seconds: val.toInt()));
+                        _playerService.seek(Duration(seconds: val.toInt()));
                       },
                     ),
                   ),
@@ -1308,17 +1328,30 @@ class _AudioLecturesScreenState extends State<AudioLecturesScreen> {
                   Row(
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
+                      // Previous Lecture
+                      IconButton(
+                        icon: Icon(
+                          Icons.skip_previous_rounded,
+                          size: 22,
+                          color: _playerService.hasPrevious ? null : Colors.grey.withValues(alpha: 0.4),
+                        ),
+                        padding: EdgeInsets.zero,
+                        constraints: const BoxConstraints(),
+                        onPressed: _playerService.hasPrevious ? _playerService.skipToPrevious : null,
+                      ),
+                      const SizedBox(width: 10),
+
                       // -10s Seek
                       IconButton(
                         icon: const Icon(Icons.replay_10_rounded, size: 20),
                         padding: EdgeInsets.zero,
                         constraints: const BoxConstraints(),
                         onPressed: () {
-                          final target = _position - const Duration(seconds: 10);
-                          _audioPlayer.seek(target < Duration.zero ? Duration.zero : target);
+                          final target = position - const Duration(seconds: 10);
+                          _playerService.seek(target < Duration.zero ? Duration.zero : target);
                         },
                       ),
-                      const SizedBox(width: 14),
+                      const SizedBox(width: 12),
 
                       // Play / Pause Glass Circle
                       CircleAvatar(
@@ -1326,11 +1359,11 @@ class _AudioLecturesScreenState extends State<AudioLecturesScreen> {
                         backgroundColor: const Color(0xFF059669),
                         child: IconButton(
                           padding: EdgeInsets.zero,
-                          icon: Icon(_isPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded, color: Colors.white, size: 20),
+                          icon: Icon(isPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded, color: Colors.white, size: 20),
                           onPressed: () => _toggleAudioPlay(audio, existingDownload?.localPath ?? ''),
                         ),
                       ),
-                      const SizedBox(width: 14),
+                      const SizedBox(width: 12),
 
                       // Stop Glass Circle
                       CircleAvatar(
@@ -1342,7 +1375,7 @@ class _AudioLecturesScreenState extends State<AudioLecturesScreen> {
                           onPressed: _stopAudio,
                         ),
                       ),
-                      const SizedBox(width: 14),
+                      const SizedBox(width: 12),
 
                       // +10s Seek
                       IconButton(
@@ -1350,9 +1383,22 @@ class _AudioLecturesScreenState extends State<AudioLecturesScreen> {
                         padding: EdgeInsets.zero,
                         constraints: const BoxConstraints(),
                         onPressed: () {
-                          final target = _position + const Duration(seconds: 10);
-                          _audioPlayer.seek(target > _duration ? _duration : target);
+                          final target = position + const Duration(seconds: 10);
+                          _playerService.seek(target > duration ? duration : target);
                         },
+                      ),
+                      const SizedBox(width: 10),
+
+                      // Next Lecture
+                      IconButton(
+                        icon: Icon(
+                          Icons.skip_next_rounded,
+                          size: 22,
+                          color: _playerService.hasNext ? null : Colors.grey.withValues(alpha: 0.4),
+                        ),
+                        padding: EdgeInsets.zero,
+                        constraints: const BoxConstraints(),
+                        onPressed: _playerService.hasNext ? _playerService.skipToNext : null,
                       ),
                     ],
                   ),
@@ -1365,30 +1411,12 @@ class _AudioLecturesScreenState extends State<AudioLecturesScreen> {
     );
   }
 
-  void _triggerDownload(AudioLectureModel audio, String titleKey) async {
+  void _triggerDownload(AudioLectureModel audio, String titleKey) {
     final downloadProvider = Provider.of<DownloadProvider>(context, listen: false);
-
-    if (downloadProvider.isDownloading) {
-      AppDialog.showError(
-        context: context,
-        title: 'ডাউনলোড চলমান',
-        message: 'ইতিমধ্যে একটি ফাইল ডাউনলোড হচ্ছে। অনুগ্রহ করে অপেক্ষা করুন।',
-      );
-      return;
-    }
-
-    final success = await downloadProvider.startDownload(
+    downloadProvider.startDownload(
       url: audio.fileUrl,
       title: titleKey,
       fileType: 'audio',
     );
-
-    if (success && mounted) {
-      AppDialog.showSuccess(
-        context: context,
-        title: 'ডাউনলোড সম্পন্ন',
-        message: 'অডিও লেকচারটি আপনার ডিভাইসে সেভ হয়েছে! এখন যেকোনো সময় অফলাইনে শুনতে পারবেন।',
-      );
-    }
   }
 }

@@ -10,6 +10,7 @@ class ShellNavigationProvider extends ChangeNotifier {
   int _currentTabIndex = 0;
   final List<SubPageEntry> _subPageStack = [];
   bool _localSubPageActive = false; // Add flag for local screen state back button
+  VoidCallback? _localBackHandler;
 
   int get currentTabIndex => _currentTabIndex;
   Widget? get subPage => _subPageStack.isNotEmpty ? _subPageStack.last.page : null;
@@ -22,24 +23,45 @@ class ShellNavigationProvider extends ChangeNotifier {
   void setLocalSubPageActive(bool value) {
     if (_localSubPageActive != value) {
       _localSubPageActive = value;
-      // Do not notifyListeners() here to avoid unnecessary rebuilds, it's just a state flag for back button
     }
+  }
+
+  void setLocalBackHandler(VoidCallback? handler) {
+    _localBackHandler = handler;
+    _localSubPageActive = handler != null;
+  }
+
+  bool handleBack() {
+    if (_localBackHandler != null) {
+      final handler = _localBackHandler!;
+      _localBackHandler = null;
+      _localSubPageActive = false;
+      handler();
+      return true;
+    }
+    return popSubPage();
   }
 
   void switchTab(int index) {
     if (_currentTabIndex == index && _subPageStack.isEmpty) return;
     _currentTabIndex = index;
     _subPageStack.clear();
+    _localBackHandler = null;
+    _localSubPageActive = false;
     notifyListeners();
   }
 
   void pushSubPage(Widget page, {String? title}) {
+    _localBackHandler = null;
+    _localSubPageActive = false;
     _subPageStack.add(SubPageEntry(page: page, title: title));
     notifyListeners();
   }
 
   bool popSubPage() {
     if (_subPageStack.isNotEmpty) {
+      _localBackHandler = null;
+      _localSubPageActive = false;
       _subPageStack.removeLast();
       notifyListeners();
       return true;
@@ -49,6 +71,8 @@ class ShellNavigationProvider extends ChangeNotifier {
 
   void clearSubPages() {
     if (_subPageStack.isNotEmpty) {
+      _localBackHandler = null;
+      _localSubPageActive = false;
       _subPageStack.clear();
       notifyListeners();
     }

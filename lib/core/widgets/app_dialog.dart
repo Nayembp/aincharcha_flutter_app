@@ -10,8 +10,11 @@ import '../utils/bn_formatter.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/theme_provider.dart';
 import '../../providers/shell_navigation_provider.dart';
+import '../../screens/wallet/wallet_screen.dart';
 
 class AppDialog {
+  static OverlayEntry? _activeTopBanner;
+
   /// Top Sliding Notification Banner Component
   static void showTopNotification({
     required BuildContext context,
@@ -24,6 +27,13 @@ class AppDialog {
   }) {
     final overlay = Overlay.maybeOf(context);
     if (overlay == null) return;
+
+    try {
+      if (_activeTopBanner?.mounted == true) {
+        _activeTopBanner?.remove();
+      }
+    } catch (_) {}
+    _activeTopBanner = null;
 
     late OverlayEntry overlayEntry;
 
@@ -76,11 +86,11 @@ class AppDialog {
                               if (title != null && title.isNotEmpty)
                                 Text(
                                   title,
-                                  style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Colors.white),
+                                  style: AppTheme.bnStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Colors.white),
                                 ),
                               Text(
                                 message,
-                                style: const TextStyle(fontSize: 12, color: Colors.white, fontWeight: FontWeight.w500),
+                                style: AppTheme.bnStyle(fontSize: 12, color: Colors.white, fontWeight: FontWeight.w500),
                               ),
                             ],
                           ),
@@ -91,6 +101,7 @@ class AppDialog {
                           icon: const Icon(Icons.close_rounded, color: Colors.white70, size: 18),
                           onPressed: () {
                             if (overlayEntry.mounted) overlayEntry.remove();
+                            if (_activeTopBanner == overlayEntry) _activeTopBanner = null;
                           },
                         ),
                       ],
@@ -104,11 +115,15 @@ class AppDialog {
       ),
     );
 
+    _activeTopBanner = overlayEntry;
     overlay.insert(overlayEntry);
 
     Future.delayed(duration, () {
       if (overlayEntry.mounted) {
         overlayEntry.remove();
+      }
+      if (_activeTopBanner == overlayEntry) {
+        _activeTopBanner = null;
       }
     });
   }
@@ -472,7 +487,7 @@ class AppDialog {
                         TextButton(
                           onPressed: () {
                             Navigator.pop(ctx);
-                            Provider.of<ShellNavigationProvider>(context, listen: false).switchTab(2);
+                            Provider.of<ShellNavigationProvider>(context, listen: false).pushSubPage(const WalletScreen(), title: 'ওয়ালেট ও রিচার্জ');
                           },
                           style: TextButton.styleFrom(
                             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
@@ -641,7 +656,7 @@ class AppDialog {
                                                   child: OutlinedButton.icon(
                                                     onPressed: () {
                                                       Navigator.pop(ctx);
-                                                      Provider.of<ShellNavigationProvider>(context, listen: false).switchTab(2);
+                                                      Provider.of<ShellNavigationProvider>(context, listen: false).pushSubPage(const WalletScreen(), title: 'ওয়ালেট ও রিচার্জ');
                                                     },
                                                     style: OutlinedButton.styleFrom(
                                                       side: const BorderSide(color: Color(0xFFD97706)),

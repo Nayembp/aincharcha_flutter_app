@@ -15,6 +15,7 @@ import '../../providers/shell_navigation_provider.dart';
 import '../../providers/theme_provider.dart';
 import '../auth/login_screen.dart';
 import '../settings/theme_settings_sheet.dart';
+import '../wallet/wallet_screen.dart';
 
 class ProfileScreen extends StatelessWidget {
   const ProfileScreen({super.key});
@@ -69,16 +70,23 @@ class ProfileScreen extends StatelessWidget {
                       children: [
                         CircleAvatar(
                           radius: 40,
-                          backgroundColor: AppColors.primary.withValues(alpha: 0.1),
-                          backgroundImage: imageBytes != null
-                              ? MemoryImage(imageBytes!)
-                              : AppNetworkImage.provider(user?.imageUrl),
-                          child: (imageBytes == null && (user?.imageUrl == null || (user.imageUrl as String).isEmpty))
-                              ? Text(
-                                  user != null && user.name.isNotEmpty ? user.name[0] : 'S',
-                                  style: AppTheme.bnStyle(fontSize: 26, fontWeight: FontWeight.bold, color: AppColors.primary),
+                          backgroundColor: AppColors.primary.withValues(alpha: 0.12),
+                          child: imageBytes != null
+                              ? ClipOval(
+                                  child: Image.memory(imageBytes!, width: 80, height: 80, fit: BoxFit.cover),
                                 )
-                              : null,
+                              : (user?.imageUrl != null &&
+                                      user!.imageUrl!.isNotEmpty &&
+                                      !user.imageUrl!.contains('avatar/user-profile.png'))
+                                  ? AppNetworkImage(
+                                      imageUrl: user.imageUrl,
+                                      width: 80,
+                                      height: 80,
+                                      isCircle: true,
+                                      placeholder: Icon(Icons.person_rounded, size: 42, color: AppColors.primary),
+                                      errorWidget: Icon(Icons.person_rounded, size: 42, color: AppColors.primary),
+                                    )
+                                  : Icon(Icons.person_rounded, size: 42, color: AppColors.primary),
                         ),
                         Positioned(
                           bottom: 0,
@@ -195,16 +203,25 @@ class ProfileScreen extends StatelessWidget {
                             try {
                               Response res;
                               if (pickedImage != null && imageBytes != null) {
-                                final fileName = pickedImage!.name.isNotEmpty ? pickedImage!.name : 'avatar.jpg';
+                                final rawName = pickedImage!.name.trim();
+                                final extMatch = RegExp(r'\.(jpe?g|png|webp)$', caseSensitive: false).firstMatch(rawName);
+                                final ext = extMatch != null ? extMatch.group(1)!.toLowerCase() : 'jpg';
+                                final fileName = rawName.isNotEmpty && extMatch != null ? rawName : 'avatar.$ext';
+                                final subType = ext == 'png' ? 'png' : (ext == 'webp' ? 'webp' : 'jpeg');
                                 final formData = FormData.fromMap({
                                   'name': name,
                                   'phone': phone,
                                   'email': emailCtrl.text.trim(),
-                                  'image': MultipartFile.fromBytes(imageBytes!, filename: fileName),
+                                  'image': MultipartFile.fromBytes(
+                                    imageBytes!,
+                                    filename: fileName,
+                                    contentType: DioMediaType('image', subType),
+                                  ),
                                 });
                                 res = await ApiClient.dio.post(
                                   '/auth/update-profile',
                                   data: formData,
+                                  options: Options(contentType: 'multipart/form-data'),
                                   onSendProgress: (sent, total) {
                                     if (total > 0 && modalCtx.mounted) {
                                       setModalState(() {
@@ -587,13 +604,18 @@ class ProfileScreen extends StatelessWidget {
                 CircleAvatar(
                   radius: 26,
                   backgroundColor: AppColors.primary,
-                  backgroundImage: AppNetworkImage.provider(user?.imageUrl),
-                  child: (user?.imageUrl == null || user!.imageUrl!.isEmpty)
-                      ? Text(
-                          user != null && user.name.isNotEmpty ? user.name[0] : 'S',
-                          style: AppTheme.bnStyle(fontSize: 20, fontWeight: FontWeight.bold, color: Colors.white),
+                  child: (user?.imageUrl != null &&
+                          user!.imageUrl!.isNotEmpty &&
+                          !user.imageUrl!.contains('avatar/user-profile.png'))
+                      ? AppNetworkImage(
+                          imageUrl: user.imageUrl,
+                          width: 52,
+                          height: 52,
+                          isCircle: true,
+                          placeholder: const Icon(Icons.person_rounded, size: 30, color: Colors.white),
+                          errorWidget: const Icon(Icons.person_rounded, size: 30, color: Colors.white),
                         )
-                      : null,
+                      : const Icon(Icons.person_rounded, size: 30, color: Colors.white),
                 ),
                 const SizedBox(width: 12),
                 Expanded(
@@ -620,7 +642,7 @@ class ProfileScreen extends StatelessWidget {
 
           // Wallet Card (Clickable to Tab 2 canonical WalletScreen)
           InkWell(
-            onTap: () => nav.switchTab(2),
+            onTap: () => nav.pushSubPage(const WalletScreen(), title: 'ওয়ালেট ও রিচার্জ'),
             borderRadius: BorderRadius.circular(14),
             child: Container(
               padding: const EdgeInsets.all(14),
@@ -652,7 +674,7 @@ class ProfileScreen extends StatelessWidget {
                     ),
                   ),
                   ElevatedButton.icon(
-                    onPressed: () => nav.switchTab(2),
+                    onPressed: () => nav.pushSubPage(const WalletScreen(), title: 'ওয়ালেট ও রিচার্জ'),
                     style: ElevatedButton.styleFrom(
                       backgroundColor: Colors.white,
                       foregroundColor: const Color(0xFF0F766E),
@@ -725,6 +747,183 @@ class ProfileScreen extends StatelessWidget {
                   onTap: () async {
                     await auth.logout();
                     if (context.mounted) {
+                      Navigator.pushAndRemoveUntil(context, MaterialPageRoute(builder: (_) => const LoginScreen()), (route) => false);
+                    }
+                  },
+                ),
+                const Divider(height: 1),
+                ListTile(
+                  leading: const Icon(Icons.delete_forever_rounded, color: Colors.redAccent, size: 22),
+                  title: Text('অ্যাকাউন্ট ডিলিট করুন', style: AppTheme.bnStyle(fontSize: 13, fontWeight: FontWeight.bold, color: Colors.redAccent)),
+                  subtitle: Text('স্থায়ীভাবে আপনার অ্যাকাউন্ট ও তথ্য মুছে ফেলুন', style: AppTheme.bnStyle(fontSize: 11, color: Colors.grey)),
+                  onTap: () async {
+                    final confirm = await showDialog<bool>(
+                      context: context,
+                      builder: (dCtx) => AlertDialog(
+                        title: Text('অ্যাকাউন্ট ডিলিট নিশ্চিতকরণ', style: AppTheme.bnStyle(fontWeight: FontWeight.bold, fontSize: 15)),
+                        content: Text(
+                          'আপনি কি নিশ্চিতভাবে আপনার অ্যাকাউন্ট স্থায়ীভাবে ডিলিট করতে চান? নিরাপত্তার জন্য আপনার মোবাইল নম্বরে একটি ৬-ডিজিটের OTP পাঠানো হবে।',
+                          style: AppTheme.bnStyle(fontSize: 13),
+                        ),
+                        actions: [
+                          TextButton(onPressed: () => Navigator.pop(dCtx, false), child: Text('বাতিল', style: AppTheme.bnStyle())),
+                          ElevatedButton(
+                            onPressed: () => Navigator.pop(dCtx, true),
+                            style: ElevatedButton.styleFrom(backgroundColor: Colors.redAccent),
+                            child: Text('OTP পাঠান', style: AppTheme.bnStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+                          ),
+                        ],
+                      ),
+                    );
+                    if (confirm != true || !context.mounted) return;
+
+                    final otpRes = await auth.sendDeleteAccountOtp();
+                    if (!context.mounted) return;
+                    if (otpRes['success'] != true) {
+                      AppDialog.showError(
+                        context: context,
+                        title: 'OTP পাঠানো যায়নি',
+                        message: otpRes['message']?.toString() ?? 'পুনরায় চেষ্টা করুন।',
+                      );
+                      return;
+                    }
+
+                    final otpCtrl = TextEditingController();
+                    bool isSubmitting = false;
+                    String? inlineErr;
+                    String? statusMsg = otpRes['message']?.toString();
+                    String? debugOtp = otpRes['debug_otp']?.toString();
+
+                    final deleted = await showDialog<bool>(
+                      context: context,
+                      barrierDismissible: false,
+                      builder: (dCtx) => StatefulBuilder(
+                        builder: (sCtx, setDState) => AlertDialog(
+                          title: Text('OTP যাচাই করুন', style: AppTheme.bnStyle(fontWeight: FontWeight.bold, fontSize: 15)),
+                          content: AutofillGroup(
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                TextField(
+                                  controller: otpCtrl,
+                                  keyboardType: TextInputType.number,
+                                  maxLength: 6,
+                                  autofillHints: const [AutofillHints.oneTimeCode],
+                                  inputFormatters: [
+                                    FilteringTextInputFormatter.digitsOnly,
+                                    LengthLimitingTextInputFormatter(6),
+                                  ],
+                                  style: AppTheme.bnStyle(fontSize: 18, fontWeight: FontWeight.bold, letterSpacing: 4),
+                                  decoration: InputDecoration(
+                                    labelText: '৬-ডিজিটের OTP কোড',
+                                    hintText: '••••••',
+                                    counterText: '',
+                                    prefixIcon: const Icon(Icons.sms_outlined, size: 19),
+                                    errorText: inlineErr,
+                                  ),
+                                ),
+                                if (statusMsg != null || (debugOtp != null && debugOtp!.isNotEmpty)) ...[
+                                  const SizedBox(height: 8),
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                                    decoration: BoxDecoration(
+                                      color: const Color(0xFF00C369).withValues(alpha: 0.10),
+                                      borderRadius: BorderRadius.circular(8),
+                                      border: Border.all(color: const Color(0xFF00C369).withValues(alpha: 0.35), width: 0.8),
+                                    ),
+                                    child: Row(
+                                      children: [
+                                        const Icon(Icons.verified_user_rounded, size: 14, color: Color(0xFF00C369)),
+                                        const SizedBox(width: 6),
+                                        Expanded(
+                                          child: Text(
+                                            statusMsg ?? 'আপনার মোবাইলে OTP পাঠানো হয়েছে।',
+                                            style: AppTheme.bnStyle(fontSize: 11, fontWeight: FontWeight.w600),
+                                          ),
+                                        ),
+                                        if (debugOtp != null && debugOtp!.isNotEmpty)
+                                          InkWell(
+                                            onTap: () => otpCtrl.text = debugOtp!,
+                                            child: Container(
+                                              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                                              decoration: BoxDecoration(
+                                                color: AppColors.primary,
+                                                borderRadius: BorderRadius.circular(6),
+                                              ),
+                                              child: Text(
+                                                'কোড: $debugOtp',
+                                                style: AppTheme.bnStyle(fontSize: 10.5, fontWeight: FontWeight.bold, color: Colors.white),
+                                              ),
+                                            ),
+                                          ),
+                                      ],
+                                    ),
+                                  ),
+                                ],
+                                Align(
+                                  alignment: Alignment.centerRight,
+                                  child: TextButton(
+                                    onPressed: isSubmitting
+                                        ? null
+                                        : () async {
+                                            final r = await auth.sendDeleteAccountOtp();
+                                            if (sCtx.mounted) {
+                                              setDState(() {
+                                                statusMsg = r['message']?.toString();
+                                                debugOtp = r['debug_otp']?.toString();
+                                                inlineErr = r['success'] == true ? null : r['message']?.toString();
+                                              });
+                                            }
+                                          },
+                                    child: Text('পুনরায় OTP পাঠান', style: AppTheme.bnStyle(fontSize: 11.5, fontWeight: FontWeight.bold, color: AppColors.primary)),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          actions: [
+                            TextButton(
+                              onPressed: isSubmitting ? null : () => Navigator.pop(dCtx, false),
+                              child: Text('বাতিল', style: AppTheme.bnStyle()),
+                            ),
+                            ElevatedButton(
+                              onPressed: isSubmitting
+                                  ? null
+                                  : () async {
+                                      final clean = BnFormatter.toEn(otpCtrl.text.trim());
+                                      if (clean.length < 4) {
+                                        setDState(() => inlineErr = '৬-ডিজিটের OTP কোড লিখুন');
+                                        return;
+                                      }
+                                      setDState(() {
+                                        isSubmitting = true;
+                                        inlineErr = null;
+                                      });
+                                      final res = await auth.deleteAccount(otp: clean);
+                                      if (!dCtx.mounted) return;
+                                      if (res['success'] == true) {
+                                        TextInput.finishAutofillContext();
+                                        Navigator.pop(dCtx, true);
+                                      } else {
+                                        setDState(() {
+                                          isSubmitting = false;
+                                          inlineErr = res['message']?.toString() ?? 'ভুল OTP কোড।';
+                                        });
+                                      }
+                                    },
+                              style: ElevatedButton.styleFrom(backgroundColor: Colors.redAccent),
+                              child: isSubmitting
+                                  ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2))
+                                  : Text('ভেরিফাই ও ডিলিট', style: AppTheme.bnStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+                            ),
+                          ],
+                        ),
+                      ),
+                    );
+                    otpCtrl.dispose();
+
+                    if (deleted == true && context.mounted) {
                       Navigator.pushAndRemoveUntil(context, MaterialPageRoute(builder: (_) => const LoginScreen()), (route) => false);
                     }
                   },

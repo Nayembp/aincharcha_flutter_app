@@ -14,21 +14,22 @@ import 'mcq_exam_screen.dart';
 
 class ExamsHubScreen extends StatefulWidget {
   final int initialTab;
-  const ExamsHubScreen({super.key, this.initialTab = 1});
+  const ExamsHubScreen({super.key, this.initialTab = 0});
 
   @override
   State<ExamsHubScreen> createState() => _ExamsHubScreenState();
 }
 
 class _ExamsHubScreenState extends State<ExamsHubScreen> {
-  int _selectedTab = 1; // 0: Live, 1: Self Model Test, 2: Routine, 3: History & Archive
+  int _selectedTab = 0; // 0: Model Test, 1: Live Exam
+  int _modelTestSubTab = 0; // 0: New Model Test, 1: My Model Test Results
+  int _liveSubTab = 0; // 0: Live & Upcoming, 1: Live Routine (Upcoming), 2: Past Live Exams
   int? _selectedTopicId;
-  int _historySubTab = 0; // 0: Results, 1: Question Bank Archives
 
   @override
   void initState() {
     super.initState();
-    _selectedTab = widget.initialTab;
+    _selectedTab = widget.initialTab > 1 ? 1 : widget.initialTab;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final examProv = Provider.of<ExamProvider>(context, listen: false);
       examProv.fetchGlobalLiveExams();
@@ -54,7 +55,7 @@ class _ExamsHubScreenState extends State<ExamsHubScreen> {
               if (hasLiveExam)
                 _buildTopLiveBlinkingBanner(examProvider.centralLiveExams.first, isDark),
 
-              // 4-Button Executive Quick Navigation Bar (হোম পেইজের আদলে)
+              // 2-Button Executive Navigation Bar: মডেল টেস্ট ও লাইভ পরীক্ষা
               Container(
                 padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
                 decoration: BoxDecoration(
@@ -68,20 +69,20 @@ class _ExamsHubScreenState extends State<ExamsHubScreen> {
                 ),
                 child: Row(
                   children: [
-                    _buildHubNavButton(0, 'লাইভ পরীক্ষা', Icons.sensors_rounded, const Color(0xFFDC2626), isDark, hasBadge: hasLiveExam),
-                    const SizedBox(width: 6),
-                    _buildHubNavButton(1, 'মডেল টেস্ট', Icons.quiz_rounded, const Color(0xFF0284C7), isDark),
-                    const SizedBox(width: 6),
-                    _buildHubNavButton(2, 'রুটিন', Icons.calendar_month_rounded, const Color(0xFF7C3AED), isDark),
-                    const SizedBox(width: 6),
-                    _buildHubNavButton(3, 'ফলাফল/আর্কাইভ', Icons.history_edu_rounded, const Color(0xFF059669), isDark),
+                    _buildHubNavButton(0, 'মডেল টেস্ট', Icons.fact_check_rounded, const Color(0xFF0284C7), isDark),
+                    const SizedBox(width: 8),
+                    _buildHubNavButton(1, 'লাইভ পরীক্ষা', Icons.sensors_rounded, const Color(0xFFDC2626), isDark, hasBadge: hasLiveExam),
                   ],
                 ),
               ),
 
-              // Dynamic Tab View Body
+              // Dynamic Tab View Body (0ms instant render on Model Test & cached tabs)
               Expanded(
-                child: examProvider.isLoading
+                child: (examProvider.isLoading &&
+                        _selectedTab != 0 &&
+                        examProvider.centralLiveExams.isEmpty &&
+                        examProvider.centralRoutine.isEmpty &&
+                        examProvider.centralArchives.isEmpty)
                     ? const Center(child: CircularProgressIndicator())
                     : _buildTabContent(examProvider, isDark),
               ),
@@ -165,14 +166,10 @@ class _ExamsHubScreenState extends State<ExamsHubScreen> {
   Widget _buildTabContent(ExamProvider provider, bool isDark) {
     switch (_selectedTab) {
       case 0:
-        return _buildLiveExamsTab(provider, isDark);
-      case 1:
         return _buildModelTestTab(provider, isDark);
-      case 2:
-        return _buildRoutineTab(provider, isDark);
-      case 3:
+      case 1:
       default:
-        return _buildHistoryAndArchiveTab(provider, isDark);
+        return _buildLiveExamsTab(provider, isDark);
     }
   }
 
@@ -281,8 +278,92 @@ class _ExamsHubScreenState extends State<ExamsHubScreen> {
     );
   }
 
-  // TAB 1: Live & Upcoming Exams
+  // TAB 1: Live Exam (Sub-tabs: লাইভ পরীক্ষা | লাইভ রুটিন | পূর্বের পরীক্ষা)
   Widget _buildLiveExamsTab(ExamProvider provider, bool isDark) {
+    return Column(
+      children: [
+        Container(
+          margin: const EdgeInsets.fromLTRB(12, 10, 12, 6),
+          padding: const EdgeInsets.all(4),
+          decoration: BoxDecoration(
+            color: isDark ? const Color(0xFF1E293B) : const Color(0xFFF1F5F9),
+            borderRadius: BorderRadius.circular(10),
+          ),
+          child: Row(
+            children: [
+              _buildSubPill(
+                label: 'লাইভ পরীক্ষা',
+                isSelected: _liveSubTab == 0,
+                activeColor: const Color(0xFFDC2626),
+                isDark: isDark,
+                onTap: () => setState(() => _liveSubTab = 0),
+              ),
+              _buildSubPill(
+                label: 'লাইভ রুটিন',
+                isSelected: _liveSubTab == 1,
+                activeColor: const Color(0xFF7C3AED),
+                isDark: isDark,
+                onTap: () => setState(() => _liveSubTab = 1),
+              ),
+              _buildSubPill(
+                label: 'পূর্বের পরীক্ষা',
+                isSelected: _liveSubTab == 2,
+                activeColor: const Color(0xFF059669),
+                isDark: isDark,
+                onTap: () => setState(() => _liveSubTab = 2),
+              ),
+            ],
+          ),
+        ),
+        Expanded(
+          child: _liveSubTab == 0
+              ? _buildLiveAndUpcomingList(provider, isDark)
+              : (_liveSubTab == 1
+                  ? _buildRoutineTab(provider, isDark)
+                  : _buildPastLiveExamsView(provider, isDark)),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildSubPill({
+    required String label,
+    required bool isSelected,
+    required Color activeColor,
+    required bool isDark,
+    required VoidCallback onTap,
+  }) {
+    return Expanded(
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(8),
+        child: Container(
+          padding: const EdgeInsets.symmetric(vertical: 7, horizontal: 4),
+          decoration: BoxDecoration(
+            color: isSelected ? (isDark ? AppColors.darkSurface : Colors.white) : Colors.transparent,
+            borderRadius: BorderRadius.circular(8),
+            boxShadow: isSelected
+                ? [BoxShadow(color: Colors.black.withValues(alpha: 0.06), blurRadius: 4)]
+                : null,
+          ),
+          child: Center(
+            child: Text(
+              label,
+              style: AppTheme.bnStyle(
+                fontSize: 11,
+                fontWeight: isSelected ? FontWeight.bold : FontWeight.w600,
+                color: isSelected ? activeColor : (isDark ? Colors.white60 : Colors.black54),
+              ),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildLiveAndUpcomingList(ExamProvider provider, bool isDark) {
     final live = provider.centralLiveExams;
     final upcoming = provider.centralUpcomingExams;
 
@@ -301,16 +382,32 @@ class _ExamsHubScreenState extends State<ExamsHubScreen> {
               ),
               const SizedBox(height: 4),
               Text(
-                'পরবর্তী পরীক্ষার সময়সূচী দেখতে "রুটিন" বাটনে ক্লিক করুন।',
+                'পরবর্তী পরীক্ষার সময়সূচী দেখতে "লাইভ রুটিন" অথবা পূর্বের প্রশ্ন দেখতে "পূর্বের পরীক্ষা" দেখুন।',
                 style: AppTheme.bnStyle(fontSize: 11.5, color: Colors.grey),
                 textAlign: TextAlign.center,
               ),
               const SizedBox(height: 14),
-              ElevatedButton.icon(
-                onPressed: () => setState(() => _selectedTab = 2),
-                icon: const Icon(Icons.calendar_month_rounded, size: 16),
-                label: const Text('রুটিন দেখুন'),
-                style: ElevatedButton.styleFrom(backgroundColor: AppColors.primary, foregroundColor: Colors.white),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                alignment: WrapAlignment.center,
+                children: [
+                  ElevatedButton.icon(
+                    onPressed: () => setState(() => _liveSubTab = 1),
+                    icon: const Icon(Icons.calendar_month_rounded, size: 16),
+                    label: const Text('লাইভ রুটিন'),
+                    style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF7C3AED), foregroundColor: Colors.white),
+                  ),
+                  OutlinedButton.icon(
+                    onPressed: () => setState(() => _liveSubTab = 2),
+                    icon: const Icon(Icons.history_edu_rounded, size: 16),
+                    label: const Text('পূর্বের পরীক্ষা'),
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: const Color(0xFF059669),
+                      side: const BorderSide(color: Color(0xFF059669)),
+                    ),
+                  ),
+                ],
               ),
             ],
           ),
@@ -319,7 +416,7 @@ class _ExamsHubScreenState extends State<ExamsHubScreen> {
     }
 
     return ListView(
-      padding: const EdgeInsets.fromLTRB(12, 10, 12, 80),
+      padding: const EdgeInsets.fromLTRB(12, 8, 12, 80),
       children: [
         if (live.isNotEmpty) ...[
           Text('চলমান লাইভ পরীক্ষা', style: AppTheme.bnStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Colors.red)),
@@ -550,13 +647,53 @@ class _ExamsHubScreenState extends State<ExamsHubScreen> {
     );
   }
 
-  // TAB 2: Custom Model Test Generator
+  // TAB 0: Custom Model Test & My Results
   Widget _buildModelTestTab(ExamProvider provider, bool isDark) {
+    final history = provider.modelTestHistory;
+
+    return Column(
+      children: [
+        Container(
+          margin: const EdgeInsets.fromLTRB(12, 10, 12, 6),
+          padding: const EdgeInsets.all(4),
+          decoration: BoxDecoration(
+            color: isDark ? const Color(0xFF1E293B) : const Color(0xFFF1F5F9),
+            borderRadius: BorderRadius.circular(10),
+          ),
+          child: Row(
+            children: [
+              _buildSubPill(
+                label: 'নতুন মডেল টেস্ট',
+                isSelected: _modelTestSubTab == 0,
+                activeColor: AppColors.primary,
+                isDark: isDark,
+                onTap: () => setState(() => _modelTestSubTab = 0),
+              ),
+              _buildSubPill(
+                label: 'আমার ফলাফল (${BnFormatter.toBn(history.length)})',
+                isSelected: _modelTestSubTab == 1,
+                activeColor: const Color(0xFF059669),
+                isDark: isDark,
+                onTap: () => setState(() => _modelTestSubTab = 1),
+              ),
+            ],
+          ),
+        ),
+        Expanded(
+          child: _modelTestSubTab == 0
+              ? _buildModelTestGeneratorView(provider, isDark)
+              : _buildModelTestResultsView(provider, isDark),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildModelTestGeneratorView(ExamProvider provider, bool isDark) {
     final syncService = Provider.of<OfflineSyncService>(context);
     final subjects = syncService.subjects;
 
     return SingleChildScrollView(
-      padding: const EdgeInsets.fromLTRB(14, 12, 14, 80),
+      padding: const EdgeInsets.fromLTRB(14, 10, 14, 80),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -701,14 +838,37 @@ class _ExamsHubScreenState extends State<ExamsHubScreen> {
               ),
             ),
           ),
+          const SizedBox(height: 10),
+          SizedBox(
+            width: double.infinity,
+            height: 42,
+            child: OutlinedButton.icon(
+              onPressed: () => setState(() => _modelTestSubTab = 1),
+              icon: Icon(Icons.history_edu_rounded, size: 18, color: AppColors.primaryFor(isDark)),
+              label: Text(
+                'পূর্বের মডেল টেস্ট ফলাফল দেখুন',
+                style: AppTheme.bnStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w600,
+                  color: AppColors.primaryFor(isDark),
+                ),
+              ),
+              style: OutlinedButton.styleFrom(
+                side: BorderSide(color: AppColors.primary.withValues(alpha: 0.45)),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+              ),
+            ),
+          ),
         ],
       ),
     );
   }
 
-  // TAB 3: Routine View
+  // Live Routine: only upcoming & live exams (completed live exams go to পূর্বের পরীক্ষা)
   Widget _buildRoutineTab(ExamProvider provider, bool isDark) {
-    final routines = provider.centralRoutine;
+    final routines = provider.centralRoutine
+        .where((r) => (r['status'] ?? 'upcoming') != 'completed')
+        .toList();
 
     if (routines.isEmpty) {
       return Center(
@@ -717,7 +877,7 @@ class _ExamsHubScreenState extends State<ExamsHubScreen> {
           children: [
             const Icon(Icons.calendar_month_outlined, size: 44, color: Colors.grey),
             const SizedBox(height: 8),
-            Text('কোনো পরীক্ষার রুটিন পাওয়া যায়নি', style: AppTheme.bnStyle(fontSize: 13, color: Colors.grey)),
+            Text('আসন্ন কোনো পরীক্ষার রুটিন পাওয়া যায়নি', style: AppTheme.bnStyle(fontSize: 13, color: Colors.grey)),
             const SizedBox(height: 8),
             TextButton(
               onPressed: () => provider.fetchExamRoutine(),
@@ -729,7 +889,7 @@ class _ExamsHubScreenState extends State<ExamsHubScreen> {
     }
 
     return ListView.builder(
-      padding: const EdgeInsets.fromLTRB(12, 10, 12, 80),
+      padding: const EdgeInsets.fromLTRB(12, 8, 12, 80),
       itemCount: routines.length,
       itemBuilder: (ctx, i) {
         final r = routines[i];
@@ -738,54 +898,193 @@ class _ExamsHubScreenState extends State<ExamsHubScreen> {
         final status = r['status'] ?? 'upcoming';
         final duration = r['duration'] ?? r['time_minutes'] ?? 30;
 
+        return InkWell(
+          onTap: () {
+            if (status == 'live') {
+              setState(() => _liveSubTab = 0);
+            }
+          },
+          borderRadius: BorderRadius.circular(10),
+          child: Container(
+            margin: const EdgeInsets.only(bottom: 8),
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: isDark ? AppColors.darkSurface : Colors.white,
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(
+                color: status == 'live' ? Colors.red.shade300 : (isDark ? AppColors.darkCardBorder : AppColors.lightCardBorder),
+                width: status == 'live' ? 1.2 : 0.8,
+              ),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Expanded(
+                      child: Text(title, style: AppTheme.bnStyle(fontSize: 13, fontWeight: FontWeight.bold)),
+                    ),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                      decoration: BoxDecoration(
+                        color: (status == 'live' ? Colors.red : AppColors.primary).withValues(alpha: 0.12),
+                        borderRadius: BorderRadius.circular(4),
+                      ),
+                      child: Text(
+                        status == 'live' ? 'চলমান লাইভ' : 'আসন্ন',
+                        style: AppTheme.bnStyle(
+                          fontSize: 9.5,
+                          fontWeight: FontWeight.bold,
+                          color: status == 'live' ? Colors.red : AppColors.primary,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                Row(
+                  children: [
+                    const Icon(Icons.access_time_rounded, size: 13, color: Colors.grey),
+                    const SizedBox(width: 4),
+                    Text('তারিখ/সময়: ${r['start_time_formatted'] ?? startTime}', style: AppTheme.bnStyle(fontSize: 11, color: Colors.grey)),
+                    const SizedBox(width: 12),
+                    const Icon(Icons.timer_outlined, size: 13, color: Colors.grey),
+                    const SizedBox(width: 4),
+                    Text('${BnFormatter.toBn(duration)} মিনিট', style: AppTheme.bnStyle(fontSize: 11, color: Colors.grey)),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  // Model Test Sub-Tab 1: My Model Test Results
+  Widget _buildModelTestResultsView(ExamProvider provider, bool isDark) {
+    final history = provider.modelTestHistory;
+
+    if (history.isEmpty) {
+      return Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(Icons.history_edu_rounded, size: 44, color: Colors.grey),
+            const SizedBox(height: 8),
+            Text('পূর্বে কোনো মডেল টেস্ট দেওয়া হয়নি', style: AppTheme.bnStyle(fontSize: 12.5, color: Colors.grey)),
+            const SizedBox(height: 8),
+            ElevatedButton(
+              onPressed: () => setState(() => _modelTestSubTab = 0),
+              child: const Text('একটি মডেল টেস্ট দিন'),
+            ),
+          ],
+        ),
+      );
+    }
+
+    return ListView.builder(
+      padding: const EdgeInsets.fromLTRB(12, 6, 12, 80),
+      itemCount: history.length,
+      itemBuilder: (ctx, i) {
+        final r = history[i];
+        final id = r['id'] as int? ?? 0;
+        final score = BnFormatter.parseDouble(r['score']);
+        final isPassed = score >= 30.0;
+        final totalQ = r['total_questions'] ?? 0;
+        final correct = r['correct_answers'] ?? 0;
+        final wrong = r['incorrect_answers'] ?? 0;
+        final date = r['created_at'] != null ? r['created_at'].toString().split('T').first : '';
+
         return Container(
           margin: const EdgeInsets.only(bottom: 8),
           padding: const EdgeInsets.all(12),
           decoration: BoxDecoration(
             color: isDark ? AppColors.darkSurface : Colors.white,
-            borderRadius: BorderRadius.circular(10),
+            borderRadius: BorderRadius.circular(12),
             border: Border.all(
-              color: status == 'live' ? Colors.red.shade300 : (isDark ? AppColors.darkCardBorder : AppColors.lightCardBorder),
-              width: status == 'live' ? 1.2 : 0.8,
+              color: isPassed ? const Color(0xFF059669).withValues(alpha: 0.4) : const Color(0xFFDC2626).withValues(alpha: 0.4),
+              width: 0.8,
             ),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Expanded(
-                    child: Text(title, style: AppTheme.bnStyle(fontSize: 13, fontWeight: FontWeight.bold)),
-                  ),
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                    decoration: BoxDecoration(
-                      color: (status == 'live' ? Colors.red : (status == 'completed' ? Colors.grey : AppColors.primary)).withValues(alpha: 0.12),
-                      borderRadius: BorderRadius.circular(4),
-                    ),
-                    child: Text(
-                      status == 'live' ? 'চলমান লাইভ' : (status == 'completed' ? 'সম্পন্ন' : 'আসন্ন'),
-                      style: AppTheme.bnStyle(
-                        fontSize: 9.5,
-                        fontWeight: FontWeight.bold,
-                        color: status == 'live' ? Colors.red : (status == 'completed' ? Colors.grey : AppColors.primary),
-                      ),
-                    ),
-                  ),
-                ],
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: isDark ? 0.2 : 0.03),
+                blurRadius: 4,
+                offset: const Offset(0, 1),
               ),
-              const SizedBox(height: 6),
-              Row(
-                children: [
-                  const Icon(Icons.access_time_rounded, size: 13, color: Colors.grey),
-                  const SizedBox(width: 4),
-                  Text('তারিখ/সময়: $startTime', style: AppTheme.bnStyle(fontSize: 11, color: Colors.grey)),
-                  const SizedBox(width: 12),
-                  const Icon(Icons.timer_outlined, size: 13, color: Colors.grey),
-                  const SizedBox(width: 4),
-                  Text('${BnFormatter.toBn(duration)} মিনিট', style: AppTheme.bnStyle(fontSize: 11, color: Colors.grey)),
-                ],
+            ],
+          ),
+          child: Row(
+            children: [
+              Container(
+                width: 44,
+                height: 44,
+                decoration: BoxDecoration(
+                  color: (isPassed ? const Color(0xFF059669) : const Color(0xFFDC2626)).withValues(alpha: 0.12),
+                  shape: BoxShape.circle,
+                ),
+                child: Center(
+                  child: Text(
+                    BnFormatter.toBn(score),
+                    style: AppTheme.bnStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.bold,
+                      color: isPassed ? const Color(0xFF059669) : const Color(0xFFDC2626),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
+                          decoration: BoxDecoration(
+                            color: (isPassed ? const Color(0xFF059669) : const Color(0xFFDC2626)).withValues(alpha: 0.15),
+                            borderRadius: BorderRadius.circular(4),
+                          ),
+                          child: Text(
+                            isPassed ? 'উত্তীর্ণ (Pass)' : 'অনুত্তীর্ণ (Fail)',
+                            style: AppTheme.bnStyle(
+                              fontSize: 9.5,
+                              fontWeight: FontWeight.bold,
+                              color: isPassed ? const Color(0xFF059669) : const Color(0xFFDC2626),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        Text(date, style: AppTheme.bnStyle(fontSize: 10.5, color: Colors.grey)),
+                      ],
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      'মোট: ${BnFormatter.toBn(totalQ)} | সঠিক: ${BnFormatter.toBn(correct)} | ভুল: ${BnFormatter.toBn(wrong)}',
+                      style: AppTheme.bnStyle(fontSize: 11, color: isDark ? Colors.white70 : Colors.black87),
+                    ),
+                  ],
+                ),
+              ),
+              ElevatedButton(
+                onPressed: () {
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => AnswerSheetScreen(resultId: id),
+                    ),
+                  );
+                },
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: AppColors.primary,
+                  foregroundColor: Colors.white,
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                ),
+                child: Text('উত্তরপত্র দেখুন', style: AppTheme.bnStyle(fontSize: 11, fontWeight: FontWeight.bold)),
               ),
             ],
           ),
@@ -794,302 +1093,110 @@ class _ExamsHubScreenState extends State<ExamsHubScreen> {
     );
   }
 
-  // TAB 4: History & Archives (Redesigned with Full Aesthetics)
-  Widget _buildHistoryAndArchiveTab(ExamProvider provider, bool isDark) {
-    final history = provider.modelTestHistory;
-    final archives = provider.centralArchives;
+  // Live Exam Sub-Tab 2: Past Live Exams (পূর্বের পরীক্ষা)
+  Widget _buildPastLiveExamsView(ExamProvider provider, bool isDark) {
+    final Map<int, Map<String, dynamic>> merged = {};
+    for (final a in provider.centralArchives) {
+      final id = BnFormatter.parseInt(a['id']);
+      if (id > 0) merged[id] = Map<String, dynamic>.from(a);
+    }
+    for (final r in provider.centralRoutine) {
+      if ((r['status'] ?? '') == 'completed') {
+        final id = BnFormatter.parseInt(r['id']);
+        if (id > 0 && !merged.containsKey(id)) {
+          merged[id] = Map<String, dynamic>.from(r);
+        }
+      }
+    }
+    final pastExams = merged.values.toList();
 
-    return Column(
-      children: [
-        // Sub-Tabs: 1. আমার ফলাফল, 2. প্রশ্ন আর্কাইভ
-        Container(
-          margin: const EdgeInsets.fromLTRB(12, 10, 12, 6),
-          padding: const EdgeInsets.all(4),
+    if (pastExams.isEmpty) {
+      return Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(Icons.history_edu_outlined, size: 44, color: Colors.grey),
+            const SizedBox(height: 8),
+            Text('এখনও কোনো পূর্বের লাইভ পরীক্ষা নেই', style: AppTheme.bnStyle(fontSize: 12.5, color: Colors.grey)),
+            const SizedBox(height: 8),
+            TextButton(
+              onPressed: () {
+                provider.fetchExamArchives();
+                provider.fetchExamRoutine();
+              },
+              child: const Text('রিলোড করুন'),
+            ),
+          ],
+        ),
+      );
+    }
+
+    return ListView.builder(
+      padding: const EdgeInsets.fromLTRB(12, 8, 12, 80),
+      itemCount: pastExams.length,
+      itemBuilder: (ctx, i) {
+        final a = pastExams[i];
+        final examId = BnFormatter.parseInt(a['id']);
+        final title = (a['title'] ?? a['name'] ?? 'পূর্বের লাইভ পরীক্ষা').toString();
+        final dateStr = (a['start_time_formatted'] ?? a['year'] ?? a['session'] ?? '').toString();
+        final marks = a['total_marks'] ?? 100;
+
+        return Container(
+          margin: const EdgeInsets.only(bottom: 8),
+          padding: const EdgeInsets.all(12),
           decoration: BoxDecoration(
-            color: isDark ? const Color(0xFF1E293B) : const Color(0xFFF1F5F9),
+            color: isDark ? AppColors.darkSurface : Colors.white,
             borderRadius: BorderRadius.circular(10),
+            border: Border.all(
+              color: isDark ? AppColors.darkCardBorder : AppColors.lightCardBorder,
+              width: 0.8,
+            ),
           ),
           child: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               Expanded(
-                child: InkWell(
-                  onTap: () => setState(() => _historySubTab = 0),
-                  borderRadius: BorderRadius.circular(8),
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(vertical: 6),
-                    decoration: BoxDecoration(
-                      color: _historySubTab == 0 ? (isDark ? AppColors.darkSurface : Colors.white) : Colors.transparent,
-                      borderRadius: BorderRadius.circular(8),
-                      boxShadow: _historySubTab == 0
-                          ? [BoxShadow(color: Colors.black.withValues(alpha: 0.05), blurRadius: 4)]
-                          : null,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(title, style: AppTheme.bnStyle(fontSize: 13, fontWeight: FontWeight.bold)),
+                    const SizedBox(height: 3),
+                    Text(
+                      dateStr.isNotEmpty
+                          ? '$dateStr | পূর্ণমান: ${BnFormatter.toBn(marks)}'
+                          : 'পূর্ণমান: ${BnFormatter.toBn(marks)}',
+                      style: AppTheme.bnStyle(fontSize: 11, color: Colors.grey),
                     ),
-                    child: Center(
-                      child: Text(
-                        'আমার ফলাফল (${BnFormatter.toBn(history.length)})',
-                        style: AppTheme.bnStyle(
-                          fontSize: 11.5,
-                          fontWeight: FontWeight.bold,
-                          color: _historySubTab == 0 ? AppColors.primary : Colors.grey,
-                        ),
-                      ),
-                    ),
-                  ),
+                  ],
                 ),
               ),
-              Expanded(
-                child: InkWell(
-                  onTap: () => setState(() => _historySubTab = 1),
-                  borderRadius: BorderRadius.circular(8),
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(vertical: 6),
-                    decoration: BoxDecoration(
-                      color: _historySubTab == 1 ? (isDark ? AppColors.darkSurface : Colors.white) : Colors.transparent,
-                      borderRadius: BorderRadius.circular(8),
-                      boxShadow: _historySubTab == 1
-                          ? [BoxShadow(color: Colors.black.withValues(alpha: 0.05), blurRadius: 4)]
-                          : null,
-                    ),
-                    child: Center(
-                      child: Text(
-                        'প্রশ্ন আর্কাইভ (${BnFormatter.toBn(archives.length)})',
-                        style: AppTheme.bnStyle(
-                          fontSize: 11.5,
-                          fontWeight: FontWeight.bold,
-                          color: _historySubTab == 1 ? AppColors.primary : Colors.grey,
-                        ),
+              const SizedBox(width: 8),
+              ElevatedButton.icon(
+                onPressed: () {
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => AnswerSheetScreen(
+                        examId: examId,
+                        examTitle: title,
+                        isArchive: true,
                       ),
                     ),
-                  ),
+                  );
+                },
+                icon: const Icon(Icons.assignment_outlined, size: 15),
+                label: Text('উত্তরপত্র', style: AppTheme.bnStyle(fontSize: 11, fontWeight: FontWeight.bold)),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: const Color(0xFF059669),
+                  foregroundColor: Colors.white,
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                 ),
               ),
             ],
           ),
-        ),
-
-        // SubTab 0: My Results
-        if (_historySubTab == 0)
-          Expanded(
-            child: history.isEmpty
-                ? Center(
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        const Icon(Icons.history_edu_rounded, size: 44, color: Colors.grey),
-                        const SizedBox(height: 8),
-                        Text('পূর্বে কোনো পরীক্ষা দেওয়া হয়নি', style: AppTheme.bnStyle(fontSize: 12.5, color: Colors.grey)),
-                        const SizedBox(height: 8),
-                        ElevatedButton(
-                          onPressed: () => setState(() => _selectedTab = 1),
-                          child: const Text('একটি মডেল টেস্ট দিন'),
-                        ),
-                      ],
-                    ),
-                  )
-                : ListView.builder(
-                    padding: const EdgeInsets.fromLTRB(12, 6, 12, 80),
-                    itemCount: history.length,
-                    itemBuilder: (ctx, i) {
-                      final r = history[i];
-                      final id = r['id'] as int? ?? 0;
-                      final score = BnFormatter.parseDouble(r['score']);
-                      final isPassed = score >= 30.0;
-                      final totalQ = r['total_questions'] ?? 0;
-                      final correct = r['correct_answers'] ?? 0;
-                      final wrong = r['incorrect_answers'] ?? 0;
-                      final date = r['created_at'] != null ? r['created_at'].toString().split('T').first : '';
-
-                      return Container(
-                        margin: const EdgeInsets.only(bottom: 8),
-                        padding: const EdgeInsets.all(12),
-                        decoration: BoxDecoration(
-                          color: isDark ? AppColors.darkSurface : Colors.white,
-                          borderRadius: BorderRadius.circular(12),
-                          border: Border.all(
-                            color: isPassed ? const Color(0xFF059669).withValues(alpha: 0.4) : const Color(0xFFDC2626).withValues(alpha: 0.4),
-                            width: 0.8,
-                          ),
-                          boxShadow: [
-                            BoxShadow(
-                              color: Colors.black.withValues(alpha: isDark ? 0.2 : 0.03),
-                              blurRadius: 4,
-                              offset: const Offset(0, 1),
-                            ),
-                          ],
-                        ),
-                        child: Row(
-                          children: [
-                            Container(
-                              width: 44,
-                              height: 44,
-                              decoration: BoxDecoration(
-                                color: (isPassed ? const Color(0xFF059669) : const Color(0xFFDC2626)).withValues(alpha: 0.12),
-                                shape: BoxShape.circle,
-                              ),
-                              child: Center(
-                                child: Text(
-                                  BnFormatter.toBn(score),
-                                  style: AppTheme.bnStyle(
-                                    fontSize: 13,
-                                    fontWeight: FontWeight.bold,
-                                    color: isPassed ? const Color(0xFF059669) : const Color(0xFFDC2626),
-                                  ),
-                                ),
-                              ),
-                            ),
-                            const SizedBox(width: 10),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Row(
-                                    children: [
-                                      Container(
-                                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
-                                        decoration: BoxDecoration(
-                                          color: (isPassed ? const Color(0xFF059669) : const Color(0xFFDC2626)).withValues(alpha: 0.15),
-                                          borderRadius: BorderRadius.circular(4),
-                                        ),
-                                        child: Text(
-                                          isPassed ? 'উত্তীর্ণ (Pass)' : 'অনুত্তীর্ণ (Fail)',
-                                          style: AppTheme.bnStyle(
-                                            fontSize: 9.5,
-                                            fontWeight: FontWeight.bold,
-                                            color: isPassed ? const Color(0xFF059669) : const Color(0xFFDC2626),
-                                          ),
-                                        ),
-                                      ),
-                                      const SizedBox(width: 6),
-                                      Text(date, style: AppTheme.bnStyle(fontSize: 10.5, color: Colors.grey)),
-                                    ],
-                                  ),
-                                  const SizedBox(height: 4),
-                                  Text(
-                                    'মোট: ${BnFormatter.toBn(totalQ)} | সঠিক: ${BnFormatter.toBn(correct)} | ভুল: ${BnFormatter.toBn(wrong)}',
-                                    style: AppTheme.bnStyle(fontSize: 11, color: isDark ? Colors.white70 : Colors.black87),
-                                  ),
-                                ],
-                              ),
-                            ),
-                            ElevatedButton(
-                              onPressed: () {
-                                Navigator.push(
-                                  context,
-                                  MaterialPageRoute(
-                                    builder: (_) => AnswerSheetScreen(resultId: id),
-                                  ),
-                                );
-                              },
-                              style: ElevatedButton.styleFrom(
-                                backgroundColor: AppColors.primary,
-                                foregroundColor: Colors.white,
-                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                              ),
-                              child: Text('উত্তরপত্র দেখুন', style: AppTheme.bnStyle(fontSize: 11, fontWeight: FontWeight.bold)),
-                            ),
-                          ],
-                        ),
-                      );
-                    },
-                  ),
-          )
-        // SubTab 1: Question Bank Archives
-        else
-          Expanded(
-            child: archives.isEmpty
-                ? Center(
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        const Icon(Icons.archive_outlined, size: 44, color: Colors.grey),
-                        const SizedBox(height: 8),
-                        Text('বর্তমানে কোনো প্রশ্ন আর্কাইভ নেই', style: AppTheme.bnStyle(fontSize: 12.5, color: Colors.grey)),
-                        const SizedBox(height: 8),
-                        TextButton(
-                          onPressed: () => provider.fetchExamArchives(),
-                          child: const Text('রিলোড করুন'),
-                        ),
-                      ],
-                    ),
-                  )
-                : ListView.builder(
-                    padding: const EdgeInsets.fromLTRB(12, 6, 12, 80),
-                    itemCount: archives.length,
-                    itemBuilder: (ctx, i) {
-                      final a = archives[i];
-                      final title = a['title'] ?? a['name'] ?? 'বিগত সালের প্রশ্নপত্র';
-                      final year = a['year'] ?? a['session'] ?? '';
-                      final marks = a['total_marks'] ?? 100;
-
-                      return Container(
-                        margin: const EdgeInsets.only(bottom: 8),
-                        padding: const EdgeInsets.all(12),
-                        decoration: BoxDecoration(
-                          color: isDark ? AppColors.darkSurface : Colors.white,
-                          borderRadius: BorderRadius.circular(10),
-                          border: Border.all(
-                            color: isDark ? AppColors.darkCardBorder : AppColors.lightCardBorder,
-                            width: 0.8,
-                          ),
-                        ),
-                        child: Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(title, style: AppTheme.bnStyle(fontSize: 13, fontWeight: FontWeight.bold)),
-                                  const SizedBox(height: 3),
-                                  Text('সাল: $year | পূর্ণমান: ${BnFormatter.toBn(marks)}', style: AppTheme.bnStyle(fontSize: 11, color: Colors.grey)),
-                                ],
-                              ),
-                            ),
-                            Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                OutlinedButton(
-                                  onPressed: () {
-                                    final examId = a['id'] as int? ?? 0;
-                                    Navigator.push(
-                                      context,
-                                      MaterialPageRoute(
-                                        builder: (_) => AnswerSheetScreen(
-                                          examId: examId,
-                                          examTitle: title,
-                                          isArchive: true,
-                                        ),
-                                      ),
-                                    );
-                                  },
-                                  style: OutlinedButton.styleFrom(
-                                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-                                    side: const BorderSide(color: Color(0xFF059669)),
-                                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                                  ),
-                                  child: Text('উত্তরপত্র', style: AppTheme.bnStyle(fontSize: 11, fontWeight: FontWeight.bold, color: const Color(0xFF059669))),
-                                ),
-                                const SizedBox(width: 6),
-                                ElevatedButton(
-                                  onPressed: () => _generateAndStartModelTest(provider),
-                                  style: ElevatedButton.styleFrom(
-                                    backgroundColor: const Color(0xFF0284C7),
-                                    foregroundColor: Colors.white,
-                                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                                  ),
-                                  child: Text('অনুশীলন', style: AppTheme.bnStyle(fontSize: 11, fontWeight: FontWeight.bold)),
-                                ),
-                              ],
-                            ),
-                          ],
-                        ),
-                      );
-                    },
-                  ),
-          ),
-      ],
+        );
+      },
     );
   }
 

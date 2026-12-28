@@ -14,7 +14,7 @@ class AppHtmlView extends StatelessWidget {
     required this.html,
     this.textStyle,
     this.isDark,
-    this.fontSize = 14.0,
+    this.fontSize = 16.0,
   });
 
   @override
@@ -55,7 +55,7 @@ class AppHtmlView extends StatelessWidget {
         AppTheme.bnStyle(
           fontSize: fontSize,
           color: effectiveDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
-          height: 1.55,
+          height: 1.6,
         );
 
     return HtmlWidget(
@@ -65,6 +65,21 @@ class AppHtmlView extends StatelessWidget {
         final styles = <String, String>{};
         styles['background-color'] = 'transparent';
         styles['font-family'] = AppTheme.fontBengali;
+        switch (element.localName) {
+          case 'p':
+            styles['margin-top'] = '0';
+            styles['margin-bottom'] = '8px';
+            break;
+          case 'ul':
+          case 'ol':
+            styles['padding-left'] = '18px';
+            styles['margin-top'] = '4px';
+            styles['margin-bottom'] = '8px';
+            break;
+          case 'li':
+            styles['margin-bottom'] = '6px';
+            break;
+        }
         return styles;
       },
     );

@@ -7,6 +7,9 @@ import 'api_endpoints.dart';
 class ApiClient {
   static late final Dio dio;
   static bool isOffline = false;
+  static DateTime? _offlineSince;
+  static DateTime? _lastOfflineNoticeAt;
+  static int _consecutiveNetErrors = 0;
   static Function(String reason)? onDeviceMismatch;
   static Function(String message)? onNetworkOffline;
   static Function(String message)? onConnectionRestored;
@@ -30,6 +33,10 @@ class ApiClient {
     dio.interceptors.add(
       InterceptorsWrapper(
         onRequest: (options, handler) {
+          if (options.data is FormData) {
+            options.headers.remove('Content-Type');
+            options.contentType = null;
+          }
           options.extra['req_start'] = DateTime.now().millisecondsSinceEpoch;
           final base = ApiEndpoints.baseUrl.endsWith('/')
               ? ApiEndpoints.baseUrl
@@ -44,6 +51,10 @@ class ApiClient {
           }
           // Attach Single Device UUID header
           options.headers['X-Device-UUID'] = DeviceService.deviceUuid;
+          if (options.data is FormData) {
+            options.headers.remove('Content-Type');
+            options.contentType = 'multipart/form-data';
+          }
           debugPrint('🌐 [REQ] ${options.method} /${options.path}');
           return handler.next(options);
         },
@@ -53,9 +64,16 @@ class ApiClient {
           final delayWarn = ms > 1200 ? ' ⚠️ DELAY (${ms}ms)' : ' (${ms}ms)';
           debugPrint('✅ [RES] ${response.statusCode} /${response.requestOptions.path}$delayWarn');
 
+          _consecutiveNetErrors = 0;
           if (isOffline) {
+            final offlineDuration = _offlineSince != null
+                ? DateTime.now().difference(_offlineSince!)
+                : Duration.zero;
             isOffline = false;
-            onConnectionRestored?.call('ইন্টারনেট সংযোগ পুনঃস্থাপিত হয়েছে।');
+            _offlineSince = null;
+            if (offlineDuration.inSeconds >= 3) {
+              onConnectionRestored?.call('ইন্টারনেট সংযোগ পুনঃস্থাপিত হয়েছে।');
+            }
           }
           return handler.next(response);
         },
@@ -64,13 +82,23 @@ class ApiClient {
           final ms = start != null ? DateTime.now().millisecondsSinceEpoch - start : -1;
           debugPrint('❌ [ERR] ${e.response?.statusCode ?? e.type} /${e.requestOptions.path} (${ms}ms) -> ${e.response?.data ?? e.message}');
 
-          // Check for Network Connection / Timeout errors
-          if (e.type == DioExceptionType.connectionError ||
-              e.type == DioExceptionType.connectionTimeout ||
-              e.type == DioExceptionType.sendTimeout ||
-              e.type == DioExceptionType.receiveTimeout) {
-            if (!isOffline) {
+          // Check for genuine Network Connection errors (ignore single transient timeouts)
+          final isConnectionDrop = e.type == DioExceptionType.connectionError ||
+              e.type == DioExceptionType.connectionTimeout;
+          final isTimeout = e.type == DioExceptionType.sendTimeout ||
+              e.type == DioExceptionType.receiveTimeout;
+
+          if (isConnectionDrop || isTimeout) {
+            _consecutiveNetErrors++;
+            final shouldNotifyOffline = isConnectionDrop || _consecutiveNetErrors >= 2;
+            final now = DateTime.now();
+            final cooldownOk = _lastOfflineNoticeAt == null ||
+                now.difference(_lastOfflineNoticeAt!).inSeconds >= 10;
+
+            if (shouldNotifyOffline && !isOffline && cooldownOk) {
               isOffline = true;
+              _offlineSince = now;
+              _lastOfflineNoticeAt = now;
               onNetworkOffline?.call('ইন্টারনেট সংযোগ বিচ্ছিন্ন অথবা ধীরগতির। অফলাইন মোড চালু হয়েছে।');
             }
           }

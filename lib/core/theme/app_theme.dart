@@ -2,31 +2,37 @@ import 'package:flutter/material.dart';
 import 'app_colors.dart';
 
 class AppTheme {
-  /// Clean, standard Bengali typography font (HindSiliguri - Modern & Normal)
-  static const String fontBengali = 'HindSiliguri';
+  /// Classic Unicode Bengali typography font (SolaimanLipi)
+  static const String fontBengali = 'SolaimanLipi';
 
   /// Standard fallback chain for complete Bengali conjunct & Unicode digit support
   static const List<String> bengaliFontFallback = [
-    'HindSiliguri',
     'SolaimanLipi',
     'NotoSansBengali',
+    'HindSiliguri',
     'sans-serif',
   ];
 
+  /// Global central font scale
+  static const double globalFontScale = 0.92;
+
   /// Standard Bengali text style with proper ascender/descender leading to prevent clipping
-  /// Smooth rounded typography with balanced medium weight (w500) and line-height for eye comfort
   static TextStyle bnStyle({
     FontWeight fontWeight = FontWeight.w500,
-    double fontSize = 13.5,
+    double fontSize = 14.5,
     Color? color,
-    double height = 1.45,
-    double letterSpacing = 0.15,
+    double height = 1.48,
+    double letterSpacing = 0.0,
   }) {
+    final scaledSize = fontSize <= 10.0
+        ? fontSize
+        : (fontSize * globalFontScale).clamp(10.0, 40.0);
+
     return TextStyle(
       fontFamily: fontBengali,
       fontFamilyFallback: bengaliFontFallback,
       fontWeight: fontWeight,
-      fontSize: fontSize,
+      fontSize: scaledSize,
       color: color,
       height: height,
       letterSpacing: letterSpacing,
@@ -41,16 +47,16 @@ class AppTheme {
       displaySmall: bnStyle(fontWeight: FontWeight.bold, fontSize: 24, color: AppColors.lightTextPrimary, height: 1.25),
       headlineLarge: bnStyle(fontWeight: FontWeight.bold, fontSize: 24, color: AppColors.lightTextPrimary, height: 1.3),
       headlineMedium: bnStyle(fontWeight: FontWeight.bold, fontSize: 22, color: AppColors.lightTextPrimary, height: 1.3),
-      headlineSmall: bnStyle(fontWeight: FontWeight.bold, fontSize: 19, color: AppColors.lightTextPrimary, height: 1.3),
-      titleLarge: bnStyle(fontWeight: FontWeight.bold, fontSize: 18, color: AppColors.lightTextPrimary, height: 1.3),
-      titleMedium: bnStyle(fontWeight: FontWeight.w600, fontSize: 15.5, color: AppColors.lightTextPrimary, height: 1.35),
-      titleSmall: bnStyle(fontWeight: FontWeight.w600, fontSize: 13.5, color: AppColors.lightTextPrimary, height: 1.35),
-      bodyLarge: bnStyle(fontWeight: FontWeight.w500, fontSize: 14.5, color: AppColors.lightTextPrimary, height: 1.48),
-      bodyMedium: bnStyle(fontWeight: FontWeight.w500, fontSize: 13.5, color: AppColors.lightTextPrimary, height: 1.48),
-      bodySmall: bnStyle(fontWeight: FontWeight.w500, fontSize: 12.0, color: AppColors.lightTextSecondary, height: 1.38),
-      labelLarge: bnStyle(fontWeight: FontWeight.bold, fontSize: 13.5, color: Colors.white, height: 1.3),
-      labelMedium: bnStyle(fontWeight: FontWeight.w600, fontSize: 12.0, color: AppColors.lightTextPrimary, height: 1.3),
-      labelSmall: bnStyle(fontWeight: FontWeight.w500, fontSize: 10.5, color: AppColors.lightTextSecondary, height: 1.2),
+      headlineSmall: bnStyle(fontWeight: FontWeight.bold, fontSize: 20, color: AppColors.lightTextPrimary, height: 1.3),
+      titleLarge: bnStyle(fontWeight: FontWeight.bold, fontSize: 19, color: AppColors.lightTextPrimary, height: 1.35),
+      titleMedium: bnStyle(fontWeight: FontWeight.w600, fontSize: 16.5, color: AppColors.lightTextPrimary, height: 1.4),
+      titleSmall: bnStyle(fontWeight: FontWeight.w600, fontSize: 14.5, color: AppColors.lightTextPrimary, height: 1.4),
+      bodyLarge: bnStyle(fontWeight: FontWeight.w500, fontSize: 16.5, color: AppColors.lightTextPrimary, height: 1.6),
+      bodyMedium: bnStyle(fontWeight: FontWeight.w500, fontSize: 15.5, color: AppColors.lightTextPrimary, height: 1.6),
+      bodySmall: bnStyle(fontWeight: FontWeight.w500, fontSize: 13.5, color: AppColors.lightTextSecondary, height: 1.45),
+      labelLarge: bnStyle(fontWeight: FontWeight.bold, fontSize: 14.5, color: Colors.white, height: 1.3),
+      labelMedium: bnStyle(fontWeight: FontWeight.w600, fontSize: 13.0, color: AppColors.lightTextPrimary, height: 1.35),
+      labelSmall: bnStyle(fontWeight: FontWeight.w500, fontSize: 11.5, color: AppColors.lightTextSecondary, height: 1.4),
     );
 
     return ThemeData(
@@ -144,12 +150,12 @@ class AppTheme {
       titleLarge: bnStyle(fontWeight: FontWeight.bold, fontSize: 18, color: AppColors.darkTextPrimary, height: 1.3),
       titleMedium: bnStyle(fontWeight: FontWeight.w600, fontSize: 15.5, color: AppColors.darkTextPrimary, height: 1.35),
       titleSmall: bnStyle(fontWeight: FontWeight.w600, fontSize: 13.5, color: AppColors.darkTextPrimary, height: 1.35),
-      bodyLarge: bnStyle(fontWeight: FontWeight.w500, fontSize: 14.5, color: AppColors.darkTextPrimary, height: 1.48),
-      bodyMedium: bnStyle(fontWeight: FontWeight.w500, fontSize: 13.5, color: AppColors.darkTextPrimary, height: 1.48),
+      bodyLarge: bnStyle(fontWeight: FontWeight.w500, fontSize: 15.5, color: AppColors.darkTextPrimary, height: 1.55),
+      bodyMedium: bnStyle(fontWeight: FontWeight.w500, fontSize: 14.5, color: AppColors.darkTextPrimary, height: 1.55),
       bodySmall: bnStyle(fontWeight: FontWeight.w500, fontSize: 12.0, color: AppColors.darkTextSecondary, height: 1.38),
       labelLarge: bnStyle(fontWeight: FontWeight.bold, fontSize: 13.5, color: Colors.white, height: 1.3),
       labelMedium: bnStyle(fontWeight: FontWeight.w600, fontSize: 12.0, color: AppColors.darkTextPrimary, height: 1.3),
-      labelSmall: bnStyle(fontWeight: FontWeight.w500, fontSize: 10.5, color: AppColors.darkTextSecondary, height: 1.2),
+      labelSmall: bnStyle(fontWeight: FontWeight.w500, fontSize: 10.5, color: AppColors.darkTextSecondary, height: 1.38),
     );
 
     return ThemeData(

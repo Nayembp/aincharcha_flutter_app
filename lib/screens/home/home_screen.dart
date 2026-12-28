@@ -1,9 +1,11 @@
-import 'dart:async';
 import 'dart:convert';
 import 'package:dio/dio.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../../widgets/app_network_image.dart';
-import 'package:url_launcher/url_launcher.dart';
+import 'widgets/home_banner_carousel.dart';
+import 'widgets/home_live_exam_banner.dart';
+import 'widgets/home_study_modules_grid.dart';
+import 'widgets/home_teachers_section.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../../providers/auth_provider.dart';
@@ -13,28 +15,14 @@ import '../../core/api/api_client.dart';
 import '../../core/services/offline_sync_service.dart';
 import '../../core/utils/bn_formatter.dart';
 import '../../core/widgets/app_dialog.dart';
-import '../../providers/exam_provider.dart';
 import '../../providers/batch_provider.dart';
 import '../../models/batch_model.dart';
 import '../../providers/theme_provider.dart';
 import '../../providers/shell_navigation_provider.dart';
 import '../batches/browse_batches_screen.dart';
-import '../batches/teachers_list_screen.dart';
-import '../batches/teacher_batches_screen.dart';
 import '../batches/batch_workspace_screen.dart';
-import '../exams/exams_hub_screen.dart';
-import '../exams/mcq_exam_screen.dart';
-import '../exams/live_exam_merit_list_screen.dart';
-import '../study/suchi_screen.dart';
-import '../study/tikas_screen.dart';
-import '../study/comparisons_screen.dart';
-import '../study/broad_questions_screen.dart';
-import '../study/audio_lectures_screen.dart';
-import '../study/video_lectures_screen.dart';
-import '../study/practice_mcqs_screen.dart';
-import '../progress/my_progress_screen.dart';
-import '../study/previous_year_questions_screen.dart';
-import '../pages/dynamic_page_screen.dart';
+import '../wallet/wallet_screen.dart';
+import '../search/global_search_screen.dart';
 import '../../core/utils/url_helper.dart';
 
 class HomeScreen extends StatefulWidget {
@@ -59,9 +47,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   List<dynamic> _dynamicPages = [];
   Map<String, dynamic>? _activePlan;
 
-  int _currentBannerIndex = 0;
-  final PageController _bannerController = PageController();
-  Timer? _bannerTimer;
   static bool _hasShownPopupInSession = false;
 
 
@@ -86,7 +71,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _checkAndShowPopupAd();
-      _startBannerAutoSlide();
     });
   }
 
@@ -146,8 +130,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    _bannerTimer?.cancel();
-    _bannerController.dispose();
     super.dispose();
   }
 
@@ -163,7 +145,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             setState(() {
               _banners = list;
             });
-            _startBannerAutoSlide();
           }
         }
       } catch (_) {}
@@ -199,21 +180,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         });
       }
     } catch (_) {}
-  }
-
-  void _startBannerAutoSlide() {
-    _bannerTimer?.cancel();
-    if (_banners.length <= 1) return;
-    _bannerTimer = Timer.periodic(const Duration(seconds: 4), (timer) {
-      if (!mounted || !_bannerController.hasClients) return;
-      int next = _currentBannerIndex + 1;
-      if (next >= _banners.length) next = 0;
-      _bannerController.animateToPage(
-        next,
-        duration: const Duration(milliseconds: 600),
-        curve: Curves.easeInOut,
-      );
-    });
   }
 
   Future<void> _checkAndShowPopupAd() async {
@@ -449,62 +415,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     );
   }
 
-  Widget _buildFallbackBannerCard(String title, dynamic b, bool isDark) {
-    final sub = b['subtitle'] ?? b['body_text'] ?? '';
-    final teacherName = b['teacher_name'];
-
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-      decoration: BoxDecoration(
-        gradient: const LinearGradient(
-          colors: [Color(0xFF1E3A8A), Color(0xFF2563EB)],
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-        ),
-      ),
-      child: Row(
-        children: [
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                if (teacherName != null) ...[
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                    decoration: BoxDecoration(
-                      color: Colors.amber,
-                      borderRadius: BorderRadius.circular(4),
-                    ),
-                    child: Text(
-                      teacherName,
-                      style: AppTheme.bnStyle(fontSize: 9.5, fontWeight: FontWeight.bold, color: Colors.black87),
-                    ),
-                  ),
-                  const SizedBox(height: 4),
-                ],
-                Text(
-                  title,
-                  style: AppTheme.bnStyle(fontSize: 13, fontWeight: FontWeight.bold, color: Colors.white),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-                if (sub.toString().isNotEmpty)
-                  Text(
-                    sub.toString(),
-                    style: AppTheme.bnStyle(fontSize: 10.5, color: Colors.white70),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-              ],
-            ),
-          ),
-          const Icon(Icons.arrow_circle_right_rounded, color: Colors.white, size: 28),
-        ],
-      ),
-    );
-  }
-
   Future<void> _fetchBanners() async {
     try {
       final res = await ApiClient.dio.get('/banners');
@@ -518,7 +428,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         setState(() {
           _banners = list;
         });
-        _startBannerAutoSlide();
       }
     } catch (_) {}
   }
@@ -735,7 +644,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                               TextButton(
                                 onPressed: () {
                                   Navigator.pop(ctx);
-                                  nav.switchTab(2);
+                                  nav.pushSubPage(const WalletScreen(), title: 'ওয়ালেট ও রিচার্জ');
                                 },
                                 style: TextButton.styleFrom(
                                   padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
@@ -860,18 +769,26 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                                               padding: const EdgeInsets.symmetric(vertical: 10),
                                               alignment: Alignment.center,
                                               decoration: BoxDecoration(
-                                                color: const Color(0xFF059669).withValues(alpha: 0.12),
+                                                color: (isThisActive ? const Color(0xFF059669) : Colors.grey).withValues(alpha: 0.12),
                                                 borderRadius: BorderRadius.circular(8),
-                                                border: Border.all(color: const Color(0xFF059669).withValues(alpha: 0.3)),
+                                                border: Border.all(color: (isThisActive ? const Color(0xFF059669) : Colors.grey).withValues(alpha: 0.3)),
                                               ),
                                               child: Row(
                                                 mainAxisAlignment: MainAxisAlignment.center,
                                                 children: [
-                                                  const Icon(Icons.verified_rounded, color: Color(0xFF059669), size: 16),
+                                                  Icon(
+                                                    isThisActive ? Icons.verified_rounded : Icons.info_outline_rounded,
+                                                    color: isThisActive ? const Color(0xFF059669) : Colors.grey.shade600,
+                                                    size: 16,
+                                                  ),
                                                   const SizedBox(width: 6),
                                                   Text(
-                                                    isThisActive ? 'সক্রিয় প্যাকেজ (Active)' : 'ইতিমধ্যে প্যাকেজ সক্রিয় রয়েছে',
-                                                    style: AppTheme.bnStyle(fontSize: 12, fontWeight: FontWeight.bold, color: const Color(0xFF059669)),
+                                                    isThisActive ? 'সক্রিয় প্যাকেজ (Active)' : 'অন্য একটি প্যাকেজ সক্রিয় আছে',
+                                                    style: AppTheme.bnStyle(
+                                                      fontSize: 12,
+                                                      fontWeight: FontWeight.bold,
+                                                      color: isThisActive ? const Color(0xFF059669) : Colors.grey.shade600,
+                                                    ),
                                                   ),
                                                 ],
                                               ),
@@ -914,12 +831,33 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                                                     if (confirm != true) return;
 
                                                     if (ctx.mounted) Navigator.pop(ctx);
+                                                    if (!mounted) return;
+                                                    showDialog(
+                                                      context: context,
+                                                      barrierDismissible: false,
+                                                      builder: (_) => PopScope(
+                                                        canPop: false,
+                                                        child: AlertDialog(
+                                                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                                                          content: Row(
+                                                            children: [
+                                                              const CircularProgressIndicator(color: Color(0xFFD97706)),
+                                                              const SizedBox(width: 16),
+                                                              Expanded(
+                                                                child: Text('প্যাকেজ সক্রিয় করা হচ্ছে...', style: AppTheme.bnStyle(fontSize: 14, fontWeight: FontWeight.bold)),
+                                                              ),
+                                                            ],
+                                                          ),
+                                                        ),
+                                                      ),
+                                                    );
                                                     try {
                                                       final res = await ApiClient.dio.post('/packages/buy', data: {
                                                         'package_id': p['id'],
                                                         'payment_method': 'wallet',
                                                         'transaction_id': 'WALLET',
                                                       });
+                                                      if (mounted && Navigator.canPop(context)) Navigator.pop(context);
                                                       if (!mounted) return;
                                                       if (res.data['success'] == true) {
                                                         final auth = Provider.of<AuthProvider>(context, listen: false);
@@ -933,10 +871,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                                                         );
                                                       }
                                                     } on DioException catch (e) {
+                                                      if (mounted && Navigator.canPop(context)) Navigator.pop(context);
                                                       if (!mounted) return;
                                                       final msg = e.response?.data?['message']?.toString() ?? 'প্যাকেজ ক্রয় সম্পন্ন করা যায়নি।';
                                                       AppDialog.showError(context: context, title: 'ব্যর্থ হয়েছে', message: msg);
                                                     } catch (e) {
+                                                      if (mounted && Navigator.canPop(context)) Navigator.pop(context);
                                                       if (!mounted) return;
                                                       AppDialog.showError(context: context, title: 'ব্যর্থ হয়েছে', message: 'প্যাকেজ ক্রয় সম্পন্ন করা যায়নি। পুনরায় চেষ্টা করুন।');
                                                     }
@@ -977,7 +917,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                                                       child: OutlinedButton.icon(
                                                         onPressed: () {
                                                           Navigator.pop(ctx);
-                                                          nav.switchTab(2);
+                                                          nav.pushSubPage(const WalletScreen(), title: 'ওয়ালেট ও রিচার্জ');
                                                         },
                                                         icon: const Icon(Icons.account_balance_wallet_rounded, size: 16, color: Color(0xFFD97706)),
                                                         label: Text('ওয়ালেট রিচার্জ', style: AppTheme.bnStyle(fontSize: 11.5, fontWeight: FontWeight.bold, color: const Color(0xFFD97706))),
@@ -1011,34 +951,28 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) {
     final isDark = Provider.of<ThemeProvider>(context).isDarkMode;
-    final syncService = Provider.of<OfflineSyncService>(context);
+    final syncService = Provider.of<OfflineSyncService>(context, listen: false);
     final nav = Provider.of<ShellNavigationProvider>(context, listen: false);
-    final examProv = Provider.of<ExamProvider>(context);
-    final authUser = Provider.of<AuthProvider>(context).user;
     final batchProv = Provider.of<BatchProvider>(context);
     final enrolledBatches = batchProv.myBatches;
     final dashboardBatches = (_dashboardData?['enrolled_batches'] as List<dynamic>?) ?? [];
     final hasEnrolledBatch = enrolledBatches.isNotEmpty || dashboardBatches.isNotEmpty;
 
-    final liveExams = examProv.centralLiveExams;
     final activeTeachers = _teachers.isNotEmpty ? _teachers : ((_dashboardData?['teachers'] as List<dynamic>?) ?? []);
 
     return RefreshIndicator(
       onRefresh: () async {
         final auth = Provider.of<AuthProvider>(context, listen: false);
-        await auth.fetchProfile();
-        await _fetchDashboard();
-        await batchProv.fetchMyBatches();
-        await _fetchBanners();
-        await _fetchTeachers(force: true);
-        await _fetchPackages();
-
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        _checkAndShowPopupAd();
-        _startBannerAutoSlide();
-      });
-      await syncService.syncWithServer(force: true);
-      await syncService.refreshSubjectsLive();
+        await Future.wait([
+          auth.fetchProfile(),
+          _fetchDashboard(),
+          batchProv.fetchMyBatches(),
+          _fetchBanners(),
+          _fetchTeachers(force: true),
+          _fetchPackages(),
+          syncService.syncWithServer(force: true),
+          syncService.refreshSubjectsLive(),
+        ]);
       },
       child: SingleChildScrollView(
         physics: const BouncingScrollPhysics(parent: AlwaysScrollableScrollPhysics()),
@@ -1046,406 +980,73 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            // 1. Executive Wallet Balance Card with 1-Tap Recharge Button
-            Container(
-              margin: const EdgeInsets.only(bottom: 10),
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-              decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  colors: isDark
-                      ? [const Color(0xFF0F172A), const Color(0xFF1E293B)]
-                      : [AppColors.primary, AppColors.primaryDark],
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
-                ),
+            // 1. Global Smart Search Bar (First on Home Page)
+            Padding(
+              padding: const EdgeInsets.only(top: 4, bottom: 10),
+              child: InkWell(
+                onTap: () => nav.pushSubPage(const GlobalSearchScreen(), title: 'স্মার্ট সার্চ'),
                 borderRadius: BorderRadius.circular(14),
-                border: Border.all(
-                  color: isDark ? Colors.white.withValues(alpha: 0.12) : AppColors.primaryLight.withValues(alpha: 0.3),
-                  width: 0.8,
-                ),
-                boxShadow: [
-                  BoxShadow(
-                    color: (isDark ? Colors.black : AppColors.primary).withValues(alpha: 0.25),
-                    blurRadius: 8,
-                    offset: const Offset(0, 3),
-                  ),
-                ],
-              ),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Expanded(
-                    child: InkWell(
-                      onTap: () => nav.switchTab(2),
-                      borderRadius: BorderRadius.circular(8),
-                      child: Row(
-                        children: [
-                          Container(
-                            padding: const EdgeInsets.all(7),
-                            decoration: BoxDecoration(
-                              color: Colors.white.withValues(alpha: 0.15),
-                              shape: BoxShape.circle,
-                            ),
-                            child: const Icon(Icons.account_balance_wallet_rounded, color: Colors.white, size: 20),
-                          ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  'আমার ওয়ালেট ব্যালেন্স',
-                                  style: AppTheme.bnStyle(fontSize: 10, color: Colors.white70),
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                                const SizedBox(height: 1),
-                                Text(
-                                  '৳ ${BnFormatter.toBn(authUser?.walletBalance ?? 0)}',
-                                  style: AppTheme.bnStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Colors.white),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ],
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+                  decoration: BoxDecoration(
+                    color: isDark ? AppColors.darkSurface : Colors.white,
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(
+                      color: AppColors.primary.withValues(alpha: 0.28),
+                      width: 1.0,
+                    ),
+                    boxShadow: [
+                      BoxShadow(
+                        color: AppColors.primary.withValues(alpha: 0.06),
+                        blurRadius: 8,
+                        offset: const Offset(0, 2),
                       ),
-                    ),
+                    ],
                   ),
-                  const SizedBox(width: 8),
-                  ElevatedButton.icon(
-                    onPressed: () => nav.switchTab(2),
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: Colors.amber.shade400,
-                      foregroundColor: const Color(0xFF78350F),
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                      elevation: 0,
-                    ),
-                    icon: const Icon(Icons.add_circle_outline_rounded, size: 14, color: Color(0xFF78350F)),
-                    label: Text(
-                      'রিচার্জ করুন',
-                      style: AppTheme.bnStyle(fontSize: 11, fontWeight: FontWeight.bold, color: const Color(0xFF78350F)),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-
-            // 2. Active Live Exam Banner (If active)
-            if (liveExams.isNotEmpty) ...[
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                decoration: BoxDecoration(
-                  gradient: const LinearGradient(
-                    colors: [Color(0xFFDC2626), Color(0xFF991B1B)],
-                    begin: Alignment.topLeft,
-                    end: Alignment.bottomRight,
-                  ),
-                  borderRadius: BorderRadius.circular(12),
-                  boxShadow: [
-                    BoxShadow(
-                      color: Colors.red.withValues(alpha: 0.25),
-                      blurRadius: 6,
-                      offset: const Offset(0, 2),
-                    ),
-                  ],
-                ),
-                child: Row(
-                  children: [
-                    const Icon(Icons.sensors_rounded, color: Colors.white, size: 22),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            'লাইভ পরীক্ষা চলমান!',
-                            style: AppTheme.bnStyle(
-                              color: Colors.white,
-                              fontWeight: FontWeight.bold,
-                              fontSize: 12.5,
-                            ),
+                  child: Row(
+                    children: [
+                      Icon(Icons.search_rounded, size: 20, color: AppColors.primary),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          'ধারা, প্রশ্ন, টিকা বা MCQ খুঁজুন...',
+                          style: AppTheme.bnStyle(
+                            fontSize: 13.0,
+                            color: isDark ? Colors.grey.shade400 : Colors.grey.shade600,
                           ),
-                          Text(
-                            liveExams.first.name.isNotEmpty ? liveExams.first.name : 'কেন্দ্রীয় মডেল টেস্ট',
-                            style: AppTheme.bnStyle(
-                              color: Colors.white.withValues(alpha: 0.85),
-                              fontSize: 11,
-                            ),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ],
-                      ),
-                    ),
-                    ElevatedButton(
-                      onPressed: () {
-                        Navigator.push(
-                          context,
-                          MaterialPageRoute(
-                            builder: (_) => McqExamScreen(
-                              examId: liveExams.first.id,
-                            ),
-                          ),
-                        );
-                      },
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: Colors.white,
-                        foregroundColor: Colors.red.shade800,
-                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                      ),
-                      child: Text(
-                        'অংশ নিন',
-                        style: AppTheme.bnStyle(
-                          fontWeight: FontWeight.bold,
-                          fontSize: 11.5,
-                          color: Colors.red.shade800,
                         ),
                       ),
-                    ),
-                  ],
+                      Container(
+                        padding: const EdgeInsets.all(6),
+                        decoration: BoxDecoration(
+                          color: AppColors.primary.withValues(alpha: 0.10),
+                          shape: BoxShape.circle,
+                        ),
+                        child: Icon(Icons.mic_rounded, size: 17, color: AppColors.primary),
+                      ),
+                    ],
+                  ),
                 ),
               ),
-              const SizedBox(height: 10),
-            ],
-
-            // 3. Compact 10 Base Modules Grid (4 Items per Row)
-            Row(
-              children: [
-                Expanded(
-                  child: _buildSquareModuleCard(
-                    title: 'আইনের ধারা',
-                    icon: Icons.gavel_rounded,
-                    color: const Color(0xFF2563EB),
-                    isDark: isDark,
-                    onTap: () => nav.pushSubPage(const SuchiScreen(), title: 'আইনের ধারা ও সূচি'),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: _buildSquareModuleCard(
-                    title: 'MCQ অনুশীলন',
-                    icon: Icons.check_circle_outline_rounded,
-                    color: const Color(0xFF059669),
-                    isDark: isDark,
-                    onTap: () => nav.pushSubPage(const PracticeMcqsScreen(), title: 'MCQ সেলফ প্র্যাকটিস'),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: _buildSquareModuleCard(
-                    title: 'মডেল টেস্ট',
-                    icon: Icons.assignment_rounded,
-                    color: const Color(0xFFDC2626),
-                    isDark: isDark,
-                    onTap: () => nav.switchTab(1),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: _buildSquareModuleCard(
-                    title: 'পার্থক্য সমূহ',
-                    icon: Icons.compare_arrows_rounded,
-                    color: const Color(0xFF7C3AED),
-                    isDark: isDark,
-                    onTap: () => nav.pushSubPage(const ComparisonsScreen(), title: 'পার্থক্য সমূহ'),
-                  ),
-                ),
-              ],
             ),
-            const SizedBox(height: 8),
 
-            Row(
-              children: [
-                Expanded(
-                  child: _buildSquareModuleCard(
-                    title: 'টিকা সমূহ',
-                    icon: Icons.bookmark_rounded,
-                    color: const Color(0xFFD97706),
-                    isDark: isDark,
-                    onTap: () => nav.pushSubPage(const TikasScreen(), title: 'টিকা সমূহ'),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: _buildSquareModuleCard(
-                    title: 'রচনামূলক',
-                    icon: Icons.menu_book_rounded,
-                    color: const Color(0xFF0D9488),
-                    isDark: isDark,
-                    onTap: () => nav.pushSubPage(const BroadQuestionsScreen(), title: 'রচনামূলক প্রশ্নাবলি'),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: _buildSquareModuleCard(
-                    title: 'প্রশ্ন আর্কাইভ',
-                    icon: Icons.inventory_2_rounded,
-                    color: const Color(0xFF475569),
-                    isDark: isDark,
-                    onTap: () => nav.pushSubPage(const ExamsHubScreen(initialTab: 3), title: 'বিগত পরীক্ষার আর্কাইভ'),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: _buildSquareModuleCard(
-                    title: (_activePlan != null && _activePlan!['has_active_plan'] == true)
-                        ? 'আমার প্যাকেজ'
-                        : 'প্যাকেজ সমূহ',
-                    icon: (_activePlan != null && _activePlan!['has_active_plan'] == true)
-                        ? Icons.verified_rounded
-                        : Icons.workspace_premium_rounded,
-                    color: (_activePlan != null && _activePlan!['has_active_plan'] == true)
-                        ? const Color(0xFF059669)
-                        : Colors.amber.shade800,
-                    isDark: isDark,
-                    onTap: _showPackagesModal,
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 8),
+            // 2. Promotional Banners Carousel (Second: Right after Search, before Categories)
+            if (_banners.isNotEmpty)
+              HomeBannerCarousel(
+                banners: _banners,
+                isDark: isDark,
+                onFallbackTap: _showPackagesModal,
+              ),
 
-            Row(
-              children: [
-                Expanded(
-                  child: _buildSquareModuleCard(
-                    title: 'লাইভ রুটিন',
-                    icon: Icons.calendar_month_rounded,
-                    color: const Color(0xFF0284C7),
-                    isDark: isDark,
-                    onTap: () => nav.pushSubPage(const ExamsHubScreen(initialTab: 2), title: 'পরীক্ষার রুটিন'),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: _buildSquareModuleCard(
-                    title: 'বিগত প্রশ্ন',
-                    icon: Icons.history_edu_rounded,
-                    color: const Color(0xFF4F46E5),
-                    isDark: isDark,
-                    onTap: () => nav.pushSubPage(const PreviousYearQuestionsScreen(), title: 'বিগত সালের প্রশ্ন'),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: _buildSquareModuleCard(
-                    title: 'আমার অগ্রগতি',
-                    icon: Icons.trending_up_rounded,
-                    color: const Color(0xFF059669),
-                    isDark: isDark,
-                    onTap: () => nav.pushSubPage(const MyProgressScreen(), title: 'আমার অগ্রগতি'),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: _buildSquareModuleCard(
-                    title: 'মেরিট লিস্ট',
-                    icon: Icons.military_tech_rounded,
-                    color: const Color(0xFFD97706),
-                    isDark: isDark,
-                    onTap: () => nav.pushSubPage(const LiveExamMeritListScreen(), title: 'লাইভ পরীক্ষার মেধা তালিকা'),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 8),
+            // 3. Active Live Exam Banner (Scoped Selector — zero HomeScreen rebuilds)
+            const HomeLiveExamBanner(),
 
-            // Row 4 and beyond: Audio lecture + Dynamic CMS Pages (Arranged in matching 4-column square module cards)
-            Builder(
-              builder: (context) {
-                final List<Widget> extraCards = [];
-
-                // 1. Audio Lecture Module Card
-                extraCards.add(
-                  _buildSquareModuleCard(
-                    title: 'অডিও লেকচার',
-                    icon: Icons.headphones_rounded,
-                    color: const Color(0xFFEA580C),
-                    isDark: isDark,
-                    onTap: () => nav.pushSubPage(const AudioLecturesScreen(), title: 'অডিও লেকচার হাব'),
-                  ),
-                );
-
-                // 2. Video Lecture Module Card
-                extraCards.add(
-                  _buildSquareModuleCard(
-                    title: 'ভিডিও লেকচার',
-                    icon: Icons.play_circle_fill_rounded,
-                    color: const Color(0xFFDC2626),
-                    isDark: isDark,
-                    onTap: () => nav.pushSubPage(const VideoLecturesScreen(), title: 'ভিডিও লেকচার হাব'),
-                  ),
-                );
-
-                // 2. Dynamic CMS Pages (শর্টকাট, পেমেন্ট পলিসি, প্রাইভেসি পলিসি ইত্যাদি)
-                final dynamicColors = [
-                  const Color(0xFFD97706), // Amber
-                  const Color(0xFF059669), // Emerald
-                  const Color(0xFF2563EB), // Blue
-                  const Color(0xFF7C3AED), // Purple
-                  const Color(0xFFE11D48), // Rose
-                  const Color(0xFF0891B2), // Cyan
-                ];
-
-                for (int i = 0; i < _dynamicPages.length; i++) {
-                  final page = _dynamicPages[i];
-                  final title = (page['title'] ?? '').toString();
-                  final slug = (page['slug'] ?? '').toString().toLowerCase();
-                  if (title.isEmpty || slug.isEmpty) continue;
-
-                  IconData pageIcon = Icons.article_rounded;
-                  if (slug.contains('shortcut') || title.contains('শর্টকাট')) {
-                    pageIcon = Icons.bolt_rounded;
-                  } else if (slug.contains('payment') || title.contains('পেমেন্ট')) {
-                    pageIcon = Icons.account_balance_wallet_rounded;
-                  } else if (slug.contains('privacy') || title.contains('প্রাইভেসি')) {
-                    pageIcon = Icons.security_rounded;
-                  } else if (slug.contains('term') || title.contains('শর্ত')) {
-                    pageIcon = Icons.gavel_rounded;
-                  } else if (slug.contains('help') || title.contains('সহায়তা')) {
-                    pageIcon = Icons.help_outline_rounded;
-                  }
-
-                  extraCards.add(
-                    _buildSquareModuleCard(
-                      title: title,
-                      icon: pageIcon,
-                      color: dynamicColors[i % dynamicColors.length],
-                      isDark: isDark,
-                      onTap: () {
-                        nav.pushSubPage(
-                          DynamicPageScreen(slug: slug, title: title),
-                          title: title,
-                        );
-                      },
-                    ),
-                  );
-                }
-
-                // Chunk all extra cards into 4-item rows
-                final List<Widget> gridRows = [];
-                for (int i = 0; i < extraCards.length; i += 4) {
-                  final rowChildren = <Widget>[];
-                  for (int j = 0; j < 4; j++) {
-                    if (j > 0) rowChildren.add(const SizedBox(width: 8));
-                    final itemIndex = i + j;
-                    if (itemIndex < extraCards.length) {
-                      rowChildren.add(Expanded(child: extraCards[itemIndex]));
-                    } else {
-                      rowChildren.add(const Expanded(child: SizedBox.shrink()));
-                    }
-                  }
-                  if (gridRows.isNotEmpty) gridRows.add(const SizedBox(height: 8));
-                  gridRows.add(Row(children: rowChildren));
-                }
-
-                return Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: gridRows,
-                );
-              },
+            // 4. Ordered Modules Grid + Dynamic CMS Pages
+            HomeStudyModulesGrid(
+              isDark: isDark,
+              hasActivePlan: _activePlan != null && _activePlan!['has_active_plan'] == true,
+              dynamicPages: _dynamicPages,
+              onPackagesTap: _showPackagesModal,
             ),
 
             const SizedBox(height: 12),
@@ -1706,7 +1307,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                                           borderRadius: BorderRadius.circular(4),
                                         ),
                                         child: Text(
-                                          'সক্রিয়',
+                                          'Active',
                                           style: AppTheme.bnStyle(fontSize: 8, fontWeight: FontWeight.bold, color: Colors.white),
                                         ),
                                       ),
@@ -1823,497 +1424,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             ],
             const SizedBox(height: 12),
 
-                        // 5. Promotional Banners Carousel
-            if (_banners.isNotEmpty) ...[
-              SizedBox(
-                height: 110,
-                child: PageView.builder(
-                  controller: _bannerController,
-                  itemCount: _banners.length,
-                  onPageChanged: (idx) => setState(() => _currentBannerIndex = idx),
-                  itemBuilder: (ctx, i) {
-                    final b = _banners[i];
-                    final title = (b['title'] ?? 'বিশেষ অফার').toString();
-                    final imageUrl = (b['image_url'] ?? '').toString();
-                    final linkUrl = (b['link_url'] ?? '').toString();
-                    final batchId = b['batch_id'] as int? ?? 0;
-                    final batchTitle = (b['batch_title'] ?? 'ওয়ার্কস্পেস').toString();
-
-                    return InkWell(
-                      onTap: () {
-                        if (batchId > 0) {
-                          final nav = Provider.of<ShellNavigationProvider>(context, listen: false);
-                          nav.pushSubPage(
-                            BatchWorkspaceScreen(batchId: batchId, batchTitle: batchTitle),
-                            title: batchTitle,
-                          );
-                        } else if (linkUrl.isNotEmpty) {
-                          launchUrl(Uri.parse(linkUrl), mode: LaunchMode.externalApplication);
-                        } else {
-                          _showPackagesModal();
-                        }
-                      },
-                      borderRadius: BorderRadius.circular(12),
-                      child: Container(
-                        margin: const EdgeInsets.symmetric(horizontal: 2),
-                        decoration: BoxDecoration(
-                          borderRadius: BorderRadius.circular(12),
-                          boxShadow: [
-                            BoxShadow(
-                              color: Colors.black.withValues(alpha: 0.06),
-                              blurRadius: 6,
-                              offset: const Offset(0, 2),
-                            ),
-                          ],
-                        ),
-                        child: ClipRRect(
-                          borderRadius: BorderRadius.circular(12),
-                          child: AppNetworkImage(
-                            imageUrl: imageUrl,
-                            fit: BoxFit.cover,
-                            width: double.infinity,
-                            height: 110,
-                            errorWidget: _buildFallbackBannerCard(title, b, isDark),
-                          ),
-                        ),
-                      ),
-                    );
-                  },
-                ),
-              ),
-              const SizedBox(height: 6),
-              // Dots Indicator
-              Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: List.generate(_banners.length, (i) {
-                  return Container(
-                    width: _currentBannerIndex == i ? 14 : 5,
-                    height: 4,
-                    margin: const EdgeInsets.symmetric(horizontal: 2),
-                    decoration: BoxDecoration(
-                      color: _currentBannerIndex == i ? AppColors.primary : Colors.grey.shade400,
-                      borderRadius: BorderRadius.circular(2),
-                    ),
-                  );
-                }),
-              ),
-              const SizedBox(height: 22),
-            ],
-            // 7. Popular Teachers Showcase (Executive Side-by-Side Cards)
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Expanded(
-                  child: Row(
-                    children: [
-                      Container(
-                        padding: const EdgeInsets.all(6.5),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFFD97706).withValues(alpha: 0.12),
-                          borderRadius: BorderRadius.circular(8),
-                        ),
-                        child: const Icon(Icons.workspace_premium_rounded, size: 18, color: Color(0xFFD97706)),
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              'শীর্ষ শিক্ষক ও মেন্টরবৃন্দ',
-                              style: AppTheme.bnStyle(
-                                fontWeight: FontWeight.bold,
-                                fontSize: 14,
-                                color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
-                              ),
-                            ),
-                            Text(
-                              'আইন বিশেষজ্ঞদের তত্ত্বাবধানে পূর্ণাঙ্গ প্রস্তুতি',
-                              style: AppTheme.bnStyle(
-                                fontSize: 10.5,
-                                color: isDark ? Colors.white60 : Colors.black54,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                TextButton.icon(
-                  onPressed: () => nav.pushSubPage(const TeachersListScreen(), title: 'শিক্ষকবৃন্দ'),
-                  style: TextButton.styleFrom(
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                    backgroundColor: AppColors.primary.withValues(alpha: 0.08),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-                  ),
-                  label: Text(
-                    'সব দেখুন',
-                    style: AppTheme.bnStyle(fontSize: 11, fontWeight: FontWeight.bold, color: AppColors.primary),
-                  ),
-                  icon: Icon(Icons.arrow_forward_ios_rounded, size: 10, color: AppColors.primary),
-                ),
-              ],
-            ),
-            const SizedBox(height: 10),
-
-            if (activeTeachers.isEmpty)
-              Container(
-                width: double.infinity,
-                padding: const EdgeInsets.all(18),
-                decoration: BoxDecoration(
-                  color: isDark ? AppColors.darkSurface : Colors.white,
-                  borderRadius: BorderRadius.circular(14),
-                  border: Border.all(color: isDark ? AppColors.darkCardBorder : AppColors.lightCardBorder, width: 0.8),
-                ),
-                child: Center(
-                  child: Column(
-                    children: [
-                      const Icon(Icons.school_outlined, size: 36, color: Colors.grey),
-                      const SizedBox(height: 8),
-                      Text('অনলাইনে শিক্ষকের তালিকা লোড হচ্ছে...', style: AppTheme.bnStyle(color: Colors.grey, fontSize: 12)),
-                      const SizedBox(height: 6),
-                      TextButton(
-                        onPressed: () => _fetchTeachers(force: true),
-                        child: Text('পুনরায় লোড করুন', style: AppTheme.bnStyle(fontSize: 11.5, fontWeight: FontWeight.bold, color: AppColors.primary)),
-                      ),
-                    ],
-                  ),
-                ),
-              )
-            else
-              SizedBox(
-                height: 172,
-                child: ListView.separated(
-                  scrollDirection: Axis.horizontal,
-                  physics: const BouncingScrollPhysics(),
-                  itemCount: activeTeachers.length,
-                  separatorBuilder: (_, _) => const SizedBox(width: 12),
-                  itemBuilder: (ctx, i) {
-                    final t = activeTeachers[i];
-                    final name = (t['name'] ?? 'শিক্ষক').toString();
-                    final academyName = (t['institution_name'] ?? t['institution'] ?? t['academy_name'] ?? '').toString().trim();
-                    final designation = (t['designation'] ?? '').toString().trim();
-                    final avatarUrl = (t['avatar_url'] ?? '').toString();
-                    final batches = (t['batches'] as List?) ?? [];
-                    final isFeatured = (t['is_featured'] == true) || (t['is_featured'] == 1);
-                    final batchesCount = (t['batches_count'] as int?) ?? batches.length;
-                    final firstBatch = batches.isNotEmpty ? batches.first : null;
-
-                    return InkWell(
-                      onTap: () {
-                        nav.pushSubPage(
-                          TeacherBatchesScreen(teacher: t),
-                          title: '$name - এর ব্যাচসমূহ',
-                        );
-                      },
-                      borderRadius: BorderRadius.circular(16),
-                      child: Container(
-                        width: 325,
-                        decoration: BoxDecoration(
-                          color: isDark ? AppColors.darkSurface : Colors.white,
-                          borderRadius: BorderRadius.circular(16),
-                          border: Border.all(
-                            color: isFeatured
-                                ? const Color(0xFFF59E0B)
-                                : (isDark ? AppColors.darkCardBorder : AppColors.lightCardBorder),
-                            width: isFeatured ? 1.4 : 0.8,
-                          ),
-                          boxShadow: [
-                            BoxShadow(
-                              color: isFeatured
-                                  ? const Color(0xFFF59E0B).withValues(alpha: 0.12)
-                                  : Colors.black.withValues(alpha: isDark ? 0.25 : 0.05),
-                              blurRadius: 10,
-                              offset: const Offset(0, 3),
-                            ),
-                          ],
-                        ),
-                        child: ClipRRect(
-                          borderRadius: BorderRadius.circular(16),
-                          child: Row(
-                            children: [
-                              // LEFT SIDE: Large Portrait Photo (36% width ~ 118px)
-                              SizedBox(
-                                width: 118,
-                                height: double.infinity,
-                                child: Stack(
-                                  fit: StackFit.expand,
-                                  children: [
-                                    AppNetworkImage(
-                                      imageUrl: avatarUrl,
-                                      fit: BoxFit.cover,
-                                      fallbackInitials: name.isNotEmpty ? name[0] : 'শ',
-                                      fallbackIcon: Icons.person,
-                                    ),
-
-                                    // Gradient overlay at bottom for high legibility
-                                    Container(
-                                      decoration: BoxDecoration(
-                                        gradient: LinearGradient(
-                                          begin: Alignment.topCenter,
-                                          end: Alignment.bottomCenter,
-                                          stops: const [0.55, 1.0],
-                                          colors: [
-                                            Colors.transparent,
-                                            Colors.black.withValues(alpha: 0.75),
-                                          ],
-                                        ),
-                                      ),
-                                    ),
-
-                                    // Featured Gold Badge (Top Left)
-                                    if (isFeatured)
-                                      Positioned(
-                                        top: 7,
-                                        left: 7,
-                                        child: Container(
-                                          padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2.5),
-                                          decoration: BoxDecoration(
-                                            color: const Color(0xFFD97706),
-                                            borderRadius: BorderRadius.circular(5),
-                                            boxShadow: [
-                                              BoxShadow(
-                                                color: Colors.black.withValues(alpha: 0.3),
-                                                blurRadius: 4,
-                                              ),
-                                            ],
-                                          ),
-                                          child: Row(
-                                            mainAxisSize: MainAxisSize.min,
-                                            children: [
-                                              const Icon(Icons.star_rounded, size: 10, color: Colors.white),
-                                              const SizedBox(width: 2.5),
-                                              Text(
-                                                'প্রিমিয়াম',
-                                                style: AppTheme.bnStyle(fontSize: 9, fontWeight: FontWeight.bold, color: Colors.white),
-                                              ),
-                                            ],
-                                          ),
-                                        ),
-                                      ),
-
-                                    // Batch Count Pill (Bottom Center)
-                                    Positioned(
-                                      bottom: 6,
-                                      left: 6,
-                                      right: 6,
-                                      child: Container(
-                                        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2.5),
-                                        decoration: BoxDecoration(
-                                          color: Colors.black.withValues(alpha: 0.65),
-                                          borderRadius: BorderRadius.circular(5),
-                                          border: Border.all(color: Colors.white24, width: 0.5),
-                                        ),
-                                        child: Row(
-                                          mainAxisAlignment: MainAxisAlignment.center,
-                                          mainAxisSize: MainAxisSize.min,
-                                          children: [
-                                            const Icon(Icons.school_outlined, size: 10, color: Colors.white70),
-                                            const SizedBox(width: 3),
-                                            Flexible(
-                                              child: Text(
-                                                '${BnFormatter.toBn(batchesCount)} টি ব্যাচ',
-                                                style: AppTheme.bnStyle(fontSize: 9.5, fontWeight: FontWeight.bold, color: Colors.white),
-                                                maxLines: 1,
-                                                overflow: TextOverflow.ellipsis,
-                                              ),
-                                            ),
-                                          ],
-                                        ),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-
-                              // RIGHT SIDE: Details & Batch Preview & Action Button (~64% width)
-                              Expanded(
-                                child: Padding(
-                                  padding: const EdgeInsets.fromLTRB(11, 10, 11, 10),
-                                  child: Column(
-                                    crossAxisAlignment: CrossAxisAlignment.start,
-                                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                                    children: [
-                                      // 1. Academy / Institution tag
-                                      Row(
-                                        children: [
-                                          Icon(Icons.account_balance_rounded, size: 11, color: AppColors.primary),
-                                          const SizedBox(width: 4),
-                                          Expanded(
-                                            child: Text(
-                                              academyName.isNotEmpty ? academyName : 'আইনচর্চা ল একাডেমি',
-                                              style: AppTheme.bnStyle(
-                                                fontSize: 10,
-                                                fontWeight: FontWeight.bold,
-                                                color: AppColors.primary,
-                                              ),
-                                              maxLines: 1,
-                                              overflow: TextOverflow.ellipsis,
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-
-                                      // 2. Teacher Name
-                                      Text(
-                                        name,
-                                        style: AppTheme.bnStyle(
-                                          fontWeight: FontWeight.bold,
-                                          fontSize: 13.5,
-                                          color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
-                                        ),
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                      ),
-
-                                      // 3. Designation
-                                      Text(
-                                        designation.isNotEmpty ? designation : 'আইন শিক্ষক ও প্রশিক্ষক',
-                                        style: AppTheme.bnStyle(
-                                          fontSize: 10.5,
-                                          color: isDark ? Colors.white60 : Colors.black54,
-                                        ),
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                      ),
-
-                                      // 4. Batch Teaser Chip
-                                      if (firstBatch != null)
-                                        Container(
-                                          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3.5),
-                                          decoration: BoxDecoration(
-                                            color: isDark ? Colors.white.withValues(alpha: 0.05) : const Color(0xFFF1F5F9),
-                                            borderRadius: BorderRadius.circular(6),
-                                            border: Border.all(
-                                              color: isDark ? Colors.white10 : Colors.black.withValues(alpha: 0.05),
-                                              width: 0.6,
-                                            ),
-                                          ),
-                                          child: Row(
-                                            children: [
-                                              Expanded(
-                                                child: Text(
-                                                  firstBatch['title']?.toString() ?? 'চলমান ব্যাচ',
-                                                  style: AppTheme.bnStyle(fontSize: 10, fontWeight: FontWeight.w600),
-                                                  maxLines: 1,
-                                                  overflow: TextOverflow.ellipsis,
-                                                ),
-                                              ),
-                                              const SizedBox(width: 4),
-                                              Text(
-                                                '৳${BnFormatter.toBn(BnFormatter.parseDouble(firstBatch['monthly_fee']))}',
-                                                style: AppTheme.bnStyle(
-                                                  fontSize: 10,
-                                                  fontWeight: FontWeight.bold,
-                                                  color: const Color(0xFF059669),
-                                                ),
-                                              ),
-                                            ],
-                                          ),
-                                        )
-                                      else
-                                        Text(
-                                          'শীঘ্রই নতুন ব্যাচ শুরু হচ্ছে',
-                                          style: AppTheme.bnStyle(fontSize: 10, color: Colors.grey),
-                                        ),
-
-                                      // 5. Button
-                                      SizedBox(
-                                        height: 28,
-                                        width: double.infinity,
-                                        child: ElevatedButton(
-                                          onPressed: () {
-                                            nav.pushSubPage(
-                                              TeacherBatchesScreen(teacher: t),
-                                              title: '$name - এর ব্যাচসমূহ',
-                                            );
-                                          },
-                                          style: ElevatedButton.styleFrom(
-                                            padding: EdgeInsets.zero,
-                                            backgroundColor: isFeatured ? const Color(0xFFD97706) : AppColors.primary,
-                                            foregroundColor: Colors.white,
-                                            elevation: 0,
-                                            shape: RoundedRectangleBorder(
-                                              borderRadius: BorderRadius.circular(8),
-                                            ),
-                                          ),
-                                          child: Row(
-                                            mainAxisAlignment: MainAxisAlignment.center,
-                                            children: [
-                                              Text(
-                                                'ব্যাচসমূহ দেখুন',
-                                                style: AppTheme.bnStyle(
-                                                  fontSize: 11,
-                                                  fontWeight: FontWeight.bold,
-                                                  color: Colors.white,
-                                                ),
-                                              ),
-                                              const SizedBox(width: 4),
-                                              const Icon(Icons.arrow_forward_rounded, size: 12, color: Colors.white),
-                                            ],
-                                          ),
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    );
-                  },
-                ),
-              ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildSquareModuleCard({
-    required String title,
-    required IconData icon,
-    required Color color,
-    required bool isDark,
-    required VoidCallback onTap,
-  }) {
-    final isGlass = Provider.of<ThemeProvider>(context).isGlassmorphic;
-
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(10),
-      child: Container(
-        padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 4),
-        decoration: AppColors.glassCardDecoration(
-          isDark: isDark,
-          isGlass: isGlass,
-          radius: 10,
-        ),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Container(
-              padding: const EdgeInsets.all(7),
-              decoration: BoxDecoration(
-                color: color.withValues(alpha: 0.12),
-                shape: BoxShape.circle,
-              ),
-              child: Icon(icon, color: color, size: 24),
-            ),
-            const SizedBox(height: 5),
-            Text(
-              title,
-              textAlign: TextAlign.center,
-              style: AppTheme.bnStyle(
-                fontSize: 11,
-                fontWeight: FontWeight.w600,
-                color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
-              ),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
+            // 7. Popular Teachers Showcase (Extracted Widget)
+            HomeTeachersSection(
+              teachers: activeTeachers,
+              isDark: isDark,
+              onRetry: () => _fetchTeachers(force: true),
             ),
           ],
         ),

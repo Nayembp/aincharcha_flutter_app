@@ -10,6 +10,10 @@ import '../../core/utils/bn_formatter.dart';
 import '../../core/widgets/app_html_view.dart';
 import '../../core/widgets/app_empty_state.dart';
 import '../../core/widgets/app_dialog.dart';
+import '../../core/widgets/packages_unlock_card.dart';
+import '../../core/widgets/category_progress_bar.dart';
+import '../../core/widgets/study_action_row.dart';
+import '../../core/widgets/voice_search_field.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/shell_navigation_provider.dart';
 import '../../providers/theme_provider.dart';
@@ -24,10 +28,13 @@ class PracticeMcqsScreen extends StatefulWidget {
 }
 
 class _PracticeMcqsScreenState extends State<PracticeMcqsScreen> {
+  static final Map<int, List<dynamic>> _cachedSubjectMcqs = {};
   Map<String, dynamic>? _selectedSubject;
   String _topicSearch = '';
   String _questionSearch = '';
+  bool _showFavoritesOnly = false;
   final _searchController = TextEditingController();
+  final _topicSearchController = TextEditingController();
   final ScrollController _scrollController = ScrollController();
 
   bool _isLoadingLive = false;
@@ -83,9 +90,10 @@ class _PracticeMcqsScreenState extends State<PracticeMcqsScreen> {
     final syncService = Provider.of<OfflineSyncService>(context, listen: false);
     final subId = BnFormatter.parseInt(subject['id']);
 
-    final cached = syncService.cachedMcqs
+    final localCached = syncService.cachedMcqs
         .where((m) => (m['topic_id'] == subId || m['category_id'] == subId || m['subject_id'] == subId))
         .toList();
+    final cached = _cachedSubjectMcqs[subId] ?? localCached;
 
     setState(() {
       _selectedSubject = subject;
@@ -100,16 +108,23 @@ class _PracticeMcqsScreenState extends State<PracticeMcqsScreen> {
       _isLoadingLive = cached.isEmpty;
     });
 
-    _fetchLiveQuestions(subId);
+    // Always fetch full subject MCQs from API if not yet cached for this subject,
+    // because offline bundle only stores a partial subset (e.g. 200/500 out of 2217).
+    if (_cachedSubjectMcqs[subId] == null) {
+      _fetchLiveQuestions(subId);
+    }
   }
 
   Future<void> _fetchLiveQuestions(int subjectId) async {
-    setState(() => _isLoadingLive = true);
+    if (_liveQuestions.isEmpty) {
+      setState(() => _isLoadingLive = true);
+    }
     try {
       final res = await ApiClient.dio.get('/practice/mcqs', queryParameters: {'subject_id': subjectId});
       if (res.data['success'] == true) {
         final data = res.data['questions'];
         final list = (data is Map && data['data'] is List) ? data['data'] : (data is List ? data : []);
+        _cachedSubjectMcqs[subjectId] = list;
         if (mounted) {
           setState(() {
             _liveQuestions = list;
@@ -221,7 +236,7 @@ class _PracticeMcqsScreenState extends State<PracticeMcqsScreen> {
                         TextButton(
                           onPressed: () {
                             Navigator.pop(ctx);
-                            Provider.of<ShellNavigationProvider>(context, listen: false).switchTab(2);
+                            Provider.of<ShellNavigationProvider>(context, listen: false).pushSubPage(const WalletScreen(), title: 'ওয়ালেট ও রিচার্জ');
                           },
                           style: TextButton.styleFrom(
                             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
@@ -435,9 +450,21 @@ class _PracticeMcqsScreenState extends State<PracticeMcqsScreen> {
     final syncService = Provider.of<OfflineSyncService>(context);
     final nav = Provider.of<ShellNavigationProvider>(context, listen: false);
 
-    // Sync local state to global provider so main_shell doesn't intercept the back button
+    // Sync local state to global provider so Back returns to category list before exiting module
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      nav.setLocalSubPageActive(_selectedSubject != null);
+      if (!mounted) return;
+      if (_selectedSubject != null && widget.initialSubjectId == null) {
+        nav.setLocalBackHandler(() {
+          if (mounted) {
+            setState(() {
+              _selectedSubject = null;
+              _userAnswers.clear();
+            });
+          }
+        });
+      } else {
+        nav.setLocalBackHandler(null);
+      }
     });
 
     return PopScope(
@@ -457,12 +484,28 @@ class _PracticeMcqsScreenState extends State<PracticeMcqsScreen> {
     );
   }
 
+  int _subjectMcqCount(Map<String, dynamic> s, OfflineSyncService syncService) {
+    final subId = BnFormatter.parseInt(s['id']);
+    int count = BnFormatter.parseInt(s['mcqs_count']);
+    if (count == 0) {
+      count = syncService.cachedMcqs.where((m) {
+        final mTopId = BnFormatter.parseInt(m['topic_id'] ?? m['category_id'] ?? m['subject_id']);
+        final mCatId = BnFormatter.parseInt(m['category_id'] ?? m['topic_id'] ?? m['subject_id']);
+        return mTopId == subId || mCatId == subId;
+      }).length;
+    }
+    return count;
+  }
+
   // LEVEL 1: TOPIC SELECTION LIST
   Widget _buildSubjectsList(bool isDark, OfflineSyncService syncService) {
     final subjects = syncService.subjects.where((s) {
       final name = (s['name'] ?? '').toString();
       if (name.contains('পূর্ববর্তী') || name.contains('বিগত')) {
         return false;
+      }
+      if (_subjectMcqCount(s, syncService) == 0) {
+        return false; // Hide subjects with 0 MCQs
       }
       if (_topicSearch.isEmpty) return true;
       return name.toLowerCase().contains(_topicSearch.toLowerCase());
@@ -474,22 +517,11 @@ class _PracticeMcqsScreenState extends State<PracticeMcqsScreen> {
         padding: const EdgeInsets.fromLTRB(12, 10, 12, 80),
         children: [
           // Search Box
-          Container(
-            height: 38,
-            decoration: BoxDecoration(
-              color: isDark ? const Color(0xFF1E293B) : const Color(0xFFF1F5F9),
-              borderRadius: BorderRadius.circular(10),
-            ),
-            child: TextField(
-              decoration: InputDecoration(
-                hintText: 'MCQ অনুশীলনের বিষয় খুঁজুন...',
-                hintStyle: AppTheme.bnStyle(fontSize: 12, color: Colors.grey),
-                prefixIcon: const Icon(Icons.search_rounded, size: 18, color: Colors.grey),
-                border: InputBorder.none,
-                contentPadding: const EdgeInsets.symmetric(vertical: 8),
-              ),
-              onChanged: (val) => setState(() => _topicSearch = val.trim()),
-            ),
+          VoiceSearchField(
+            controller: _topicSearchController,
+            hintText: 'MCQ অনুশীলনের বিষয় খুঁজুন...',
+            isDark: isDark,
+            onChanged: (val) => setState(() => _topicSearch = val),
           ),
           const SizedBox(height: 10),
 
@@ -543,18 +575,7 @@ class _PracticeMcqsScreenState extends State<PracticeMcqsScreen> {
               separatorBuilder: (_, _) => const SizedBox(height: 6),
               itemBuilder: (ctx, i) {
                 final s = subjects[i];
-                final subId = BnFormatter.parseInt(s['id']);
-                int count = BnFormatter.parseInt(s['mcqs_count']);
-                if (count == 0) {
-                  count = syncService.cachedMcqs.where((m) {
-                    final mTopId = BnFormatter.parseInt(m['topic_id'] ?? m['category_id'] ?? m['subject_id']);
-                    final mCatId = BnFormatter.parseInt(m['category_id'] ?? m['topic_id'] ?? m['subject_id']);
-                    return mTopId == subId || mCatId == subId;
-                  }).length;
-                }
-                if (count == 0) {
-                  count = 200; // Live practice bank
-                }
+                final count = _subjectMcqCount(s, syncService);
                 final iconData = _getLawIcon(s['name'] ?? '');
                 final color = _getLawColor(i);
                 final imageUrl = s['image_url'] as String?;
@@ -620,6 +641,20 @@ class _PracticeMcqsScreenState extends State<PracticeMcqsScreen> {
                                   style: AppTheme.bnStyle(fontSize: 10, fontWeight: FontWeight.bold, color: color),
                                 ),
                               ),
+                              Builder(
+                                builder: (_) {
+                                  final subjId = BnFormatter.parseInt(s['id']);
+                                  final subjItems = syncService.practiceMcqs.where((m) =>
+                                      BnFormatter.parseInt(m['topic_id'] ?? m['category_id'] ?? m['subject_id']) == subjId);
+                                  final readCnt = subjItems.where((m) => syncService.isRead('mcq', BnFormatter.parseInt(m['id']))).length;
+                                  return CategoryProgressBar(
+                                    readCount: readCnt,
+                                    totalCount: count,
+                                    accentColor: color,
+                                    isDark: isDark,
+                                  );
+                                },
+                              ),
                             ],
                           ),
                         ),
@@ -645,20 +680,26 @@ class _PracticeMcqsScreenState extends State<PracticeMcqsScreen> {
         : syncService.cachedMcqs.where((m) => (m['topic_id'] == subId || m['category_id'] == subId || m['subject_id'] == subId)).toList();
 
     final questions = baseList.where((q) {
+      if (_showFavoritesOnly && !syncService.isMcqLoved(BnFormatter.parseInt(q['id']))) {
+        return false;
+      }
       if (_questionSearch.isEmpty) return true;
       final text = (q['question'] ?? '').toString().toLowerCase();
       return text.contains(_questionSearch.toLowerCase());
     }).toList();
 
-    // Plan Access & Preview Wall Check
+    // Plan Access & Dynamic Sub-Module Free/Paid Limit Check
     final authUser = Provider.of<AuthProvider>(context, listen: false).user;
     final bool isPremiumEnforced = authUser?.appPremiumEnforced ?? true;
-    final bool hasFullAccess = !isPremiumEnforced || (authUser?.hasActivePlan == true);
+    final modCfg = syncService.platformInfo['module_limits']?['mcq'];
+    final bool isModulePaid = (modCfg is Map) ? (modCfg['is_paid'] == true) : false;
+    final int freeLimit = (modCfg is Map) ? (int.tryParse(modCfg['free_limit']?.toString() ?? '') ?? 15) : 15;
+    final bool hasFullAccess = !isPremiumEnforced || !isModulePaid || (authUser?.hasActivePlan == true);
 
-    // Scroll Chunking (Free preview capped at 15 items if no active plan)
-    final int previewLimit = hasFullAccess ? _visibleCount : 15;
+    // Scroll Chunking (Free preview capped at freeLimit if paid & no active plan)
+    final int previewLimit = hasFullAccess ? _visibleCount : freeLimit;
     final displayQuestions = questions.take(previewLimit).toList();
-    final bool showUnlockCard = !hasFullAccess && (questions.length > 15);
+    final bool showUnlockCard = !hasFullAccess && (questions.length > freeLimit);
     final bool hasMore = hasFullAccess && (_visibleCount < questions.length);
 
     return Stack(
@@ -708,6 +749,12 @@ class _PracticeMcqsScreenState extends State<PracticeMcqsScreen> {
                           overflow: TextOverflow.ellipsis,
                         ),
                       ),
+                      const SizedBox(width: 6),
+                      FavoriteFilterButton(
+                        showFavoritesOnly: _showFavoritesOnly,
+                        onToggle: () => setState(() => _showFavoritesOnly = !_showFavoritesOnly),
+                      ),
+                      const SizedBox(width: 6),
                       Container(
                         padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2.5),
                         decoration: BoxDecoration(
@@ -750,24 +797,13 @@ class _PracticeMcqsScreenState extends State<PracticeMcqsScreen> {
                   const SizedBox(height: 6),
 
                   // Search Box
-                  Container(
-                    height: 34,
-                    decoration: BoxDecoration(
-                      color: isDark ? const Color(0xFF1E293B) : const Color(0xFFF1F5F9),
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                    child: TextField(
-                      controller: _searchController,
-                      decoration: InputDecoration(
-                        hintText: 'প্রশ্ন খুঁজুন...',
-                        hintStyle: AppTheme.bnStyle(fontSize: 11, color: Colors.grey),
-                        prefixIcon: const Icon(Icons.search_rounded, size: 16, color: Colors.grey),
-                        border: InputBorder.none,
-                        contentPadding: const EdgeInsets.symmetric(vertical: 7),
-                      ),
-                      onChanged: (val) => setState(() => _questionSearch = val.trim()),
-                    ),
+                  VoiceSearchField(
+                    controller: _searchController,
+                    hintText: 'প্রশ্ন খুঁজুন...',
+                    isDark: isDark,
+                    onChanged: (val) => setState(() => _questionSearch = val),
                   ),
+                  const SizedBox(height: 6),
                   const SizedBox(height: 6),
 
                   // Mode Toggle Bar (অনুশীলন মোড vs রিভিশন মোড)
@@ -872,46 +908,13 @@ class _PracticeMcqsScreenState extends State<PracticeMcqsScreen> {
                             itemCount: displayQuestions.length + (showUnlockCard ? 1 : 0) + (hasMore ? 1 : 0),
                             itemBuilder: (ctx, i) {
                               if (i == displayQuestions.length && showUnlockCard) {
-                                return Container(
-                                  margin: const EdgeInsets.only(top: 10, bottom: 20),
-                                  padding: const EdgeInsets.all(16),
-                                  decoration: BoxDecoration(
-                                    gradient: LinearGradient(
-                                      colors: isDark
-                                          ? [const Color(0xFF1E293B), const Color(0xFF0F172A)]
-                                          : [const Color(0xFFEFF6FF), const Color(0xFFDBEAFE)],
-                                    ),
-                                    borderRadius: BorderRadius.circular(14),
-                                    border: Border.all(color: AppColors.primary.withValues(alpha: 0.3)),
-                                  ),
-                                  child: Column(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      Icon(Icons.lock_person_rounded, size: 38, color: AppColors.primary),
-                                      const SizedBox(height: 8),
-                                      Text(
-                                        'সকল MCQ আনলক করুন',
-                                        style: AppTheme.bnStyle(fontSize: 14.5, fontWeight: FontWeight.bold, color: isDark ? Colors.white : AppColors.primary),
-                                      ),
-                                      const SizedBox(height: 6),
-                                      Text(
-                                        'ফ্রি প্রিভিউ হিসেবে প্রথম ১৫টি MCQ উন্মুক্ত রয়েছে। বাকি সকল প্রশ্ন ও বিস্তারিত ব্যাখ্যা আনলক করতে স্টাডি প্যাকেজ সক্রিয় করুন।',
-                                        textAlign: TextAlign.center,
-                                        style: AppTheme.bnStyle(fontSize: 11.5, color: isDark ? Colors.white70 : Colors.black87),
-                                      ),
-                                      const SizedBox(height: 12),
-                                      ElevatedButton.icon(
-                                        onPressed: () => _showPackagesUnlockModal(),
-                                        icon: const Icon(Icons.bolt_rounded, size: 18),
-                                        label: Text('প্যাকেজসমূহ দেখুন ও সক্রিয় করুন', style: AppTheme.bnStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Colors.white)),
-                                        style: ElevatedButton.styleFrom(
-                                          backgroundColor: AppColors.primary,
-                                          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
-                                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                                        ),
-                                      ),
-                                    ],
-                                  ),
+                                return PackagesUnlockCard(
+                                  title: 'সকল MCQ আনলক করুন',
+                                  subtitle: 'ফ্রি প্রিভিউ হিসেবে প্রথম ১৫টি MCQ উন্মুক্ত রয়েছে। বাকি সকল প্রশ্ন ও বিস্তারিত ব্যাখ্যা আনলক করতে স্টাডি প্যাকেজ সক্রিয় করুন।',
+                                  accentColor: AppColors.primary,
+                                  isDark: isDark,
+                                  buttonLabel: 'প্যাকেজসমূহ দেখুন ও সক্রিয় করুন',
+                                  onTap: _showPackagesUnlockModal,
                                 );
                               }
                               if (i >= displayQuestions.length) {
@@ -956,39 +959,52 @@ class _PracticeMcqsScreenState extends State<PracticeMcqsScreen> {
                                   child: Column(
                                     crossAxisAlignment: CrossAxisAlignment.start,
                                     children: [
-                                      // Question Header & Bookmark
+                                      // Question Header: Number inline with Question + Favorite + Report
                                       Row(
                                         crossAxisAlignment: CrossAxisAlignment.start,
                                         children: [
                                           Container(
-                                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                            margin: const EdgeInsets.only(top: 2),
+                                            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2.5),
                                             decoration: BoxDecoration(
-                                              color: AppColors.primary.withValues(alpha: 0.1),
-                                              borderRadius: BorderRadius.circular(5),
+                                              color: AppColors.primary.withValues(alpha: 0.12),
+                                              borderRadius: BorderRadius.circular(6),
                                             ),
                                             child: Text(
-                                              'প্রশ্ন ${BnFormatter.toBnNumber(i + 1)}',
-                                              style: AppTheme.bnStyle(fontSize: 10.5, fontWeight: FontWeight.bold, color: AppColors.primary),
+                                              '${BnFormatter.toBnNumber(i + 1)}.',
+                                              style: AppTheme.bnStyle(fontSize: 14, fontWeight: FontWeight.bold, color: AppColors.primary),
                                             ),
                                           ),
-                                          const Spacer(),
-                                          IconButton(
-                                            iconSize: 18,
-                                            visualDensity: VisualDensity.compact,
-                                            padding: EdgeInsets.zero,
-                                            constraints: const BoxConstraints(),
-                                            icon: Icon(
-                                              isLoved ? Icons.favorite_rounded : Icons.favorite_border_rounded,
-                                              color: isLoved ? Colors.red : Colors.grey,
+                                          const SizedBox(width: 8),
+                                          Expanded(
+                                            child: AppHtmlView(
+                                              html: qText,
+                                              fontSize: 15.5,
+                                              isDark: isDark,
+                                              textStyle: AppTheme.bnStyle(
+                                                fontSize: 15.5,
+                                                fontWeight: FontWeight.bold,
+                                                color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
+                                                height: 1.55,
+                                              ),
                                             ),
-                                            onPressed: () => syncService.toggleLoveMcq(id),
                                           ),
                                         ],
                                       ),
-                                      const SizedBox(height: 6),
-
-                                      // Question Title
-                                      AppHtmlView(html: qText, fontSize: 13, isDark: isDark),
+                                      if ((q['exam_year'] ?? '').toString().isNotEmpty) ...[
+                                        const SizedBox(height: 4),
+                                        Container(
+                                          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                                          decoration: BoxDecoration(
+                                            color: Colors.amber.withValues(alpha: 0.14),
+                                            borderRadius: BorderRadius.circular(5),
+                                          ),
+                                          child: Text(
+                                            'বিগত: ${q['exam_year']}',
+                                            style: AppTheme.bnStyle(fontSize: 10.5, fontWeight: FontWeight.bold, color: Colors.amber.shade900),
+                                          ),
+                                        ),
+                                      ],
                                       const SizedBox(height: 10),
 
                                       // Options
@@ -1051,8 +1067,8 @@ class _PracticeMcqsScreenState extends State<PracticeMcqsScreen> {
                                               child: Row(
                                                 children: [
                                                   Container(
-                                                    width: 20,
-                                                    height: 20,
+                                                    width: 24,
+                                                    height: 24,
                                                     alignment: Alignment.center,
                                                     decoration: BoxDecoration(
                                                       shape: BoxShape.circle,
@@ -1060,12 +1076,12 @@ class _PracticeMcqsScreenState extends State<PracticeMcqsScreen> {
                                                     ),
                                                     child: Text(
                                                       optLabel,
-                                                      style: AppTheme.bnStyle(fontSize: 10, fontWeight: FontWeight.bold, color: textColor),
+                                                      style: AppTheme.bnStyle(fontSize: 12.5, fontWeight: FontWeight.bold, color: textColor),
                                                     ),
                                                   ),
-                                                  const SizedBox(width: 8),
+                                                  const SizedBox(width: 10),
                                                   Expanded(
-                                                    child: Text(optVal, style: AppTheme.bnStyle(fontSize: 12, color: textColor)),
+                                                    child: Text(optVal, style: AppTheme.bnStyle(fontSize: 15.5, color: textColor, height: 1.5)),
                                                   ),
                                                 ],
                                               ),
@@ -1091,13 +1107,22 @@ class _PracticeMcqsScreenState extends State<PracticeMcqsScreen> {
                                               Expanded(
                                                 child: Text(
                                                   'ব্যাখ্যা: $explanation',
-                                                  style: AppTheme.bnStyle(fontSize: 11, color: isDark ? Colors.white70 : Colors.black87),
+                                                  style: AppTheme.bnStyle(fontSize: 14.5, color: isDark ? Colors.white70 : Colors.black87, height: 1.55),
                                                 ),
                                               ),
                                             ],
                                           ),
                                         ),
                                       ],
+                                      const SizedBox(height: 10),
+                                      StudyActionRow(
+                                        moduleKey: 'mcq',
+                                        reportType: 'mcq',
+                                        itemId: id,
+                                        itemTitle: qText.toString().replaceAll(RegExp(r'<[^>]*>'), ''),
+                                        customIsLoved: isLoved,
+                                        onToggleLove: () => syncService.toggleLoveMcq(id),
+                                      ),
                                     ],
                                   ),
                                 ),

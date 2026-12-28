@@ -28,36 +28,42 @@ class Ambient3DBackground extends StatelessWidget {
       );
     }
 
-    // 3D Ambient Depth Mode
+    // 3D Ambient Depth Mode (Eye-Relaxing Soft Glassmorphic)
     final Color primaryGlow = isDark ? AppColors.primary : AppColors.primaryLight;
-    final Color secondaryGlow = isDark ? AppColors.secondary : const Color(0xFF6366F1);
+    final Color secondaryGlow = isDark ? const Color(0xFF0D9488) : const Color(0xFF6366F1);
 
     return Container(
       decoration: BoxDecoration(
-        color: isDark ? const Color(0xFF070A12) : const Color(0xFFF4F6FB),
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: isDark
+              ? const [Color(0xFF070B14), Color(0xFF0B1120), Color(0xFF080E1A)]
+              : const [Color(0xFFF3F7FA), Color(0xFFEEF5F3), Color(0xFFF5F3FA)],
+        ),
       ),
       child: Stack(
         fit: StackFit.expand,
         children: [
           // 1. Top-Left Primary 3D Ambient Sphere
           Positioned(
-            top: -120,
-            left: -100,
+            top: -110,
+            left: -90,
             child: IgnorePointer(
               child: Container(
-                width: 380,
-                height: 380,
+                width: 390,
+                height: 390,
                 decoration: BoxDecoration(
                   shape: BoxShape.circle,
                   gradient: RadialGradient(
                     center: Alignment.center,
                     radius: 0.65,
                     colors: [
-                      primaryGlow.withValues(alpha: isDark ? 0.08 : 0.06),
-                      primaryGlow.withValues(alpha: isDark ? 0.02 : 0.015),
+                      primaryGlow.withValues(alpha: isDark ? 0.13 : 0.11),
+                      primaryGlow.withValues(alpha: isDark ? 0.04 : 0.03),
                       Colors.transparent,
                     ],
-                    stops: const [0.0, 0.45, 1.0],
+                    stops: const [0.0, 0.48, 1.0],
                   ),
                 ),
               ),
@@ -66,20 +72,20 @@ class Ambient3DBackground extends StatelessWidget {
 
           // 2. Bottom-Right Secondary 3D Ambient Sphere
           Positioned(
-            bottom: -140,
-            right: -100,
+            bottom: -130,
+            right: -90,
             child: IgnorePointer(
               child: Container(
-                width: 420,
-                height: 420,
+                width: 430,
+                height: 430,
                 decoration: BoxDecoration(
                   shape: BoxShape.circle,
                   gradient: RadialGradient(
                     center: Alignment.center,
                     radius: 0.70,
                     colors: [
-                      secondaryGlow.withValues(alpha: isDark ? 0.06 : 0.05),
-                      secondaryGlow.withValues(alpha: isDark ? 0.015 : 0.01),
+                      secondaryGlow.withValues(alpha: isDark ? 0.11 : 0.09),
+                      secondaryGlow.withValues(alpha: isDark ? 0.03 : 0.02),
                       Colors.transparent,
                     ],
                     stops: const [0.0, 0.50, 1.0],

@@ -144,7 +144,7 @@ class _WrittenExamScreenState extends State<WrittenExamScreen> {
                           const Divider(height: 16),
                           AppHtmlView(
                             html: exam?.writtenQuestions ?? 'কোনো প্রশ্নপত্র দেওয়া হয়নি।',
-                            fontSize: 13.5,
+                            fontSize: 16.0,
                           ),
                         ],
                       ),

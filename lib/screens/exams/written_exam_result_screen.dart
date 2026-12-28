@@ -317,7 +317,7 @@ class _WrittenExamResultScreenState extends State<WrittenExamResultScreen> with 
                 ),
                 const Divider(height: 16),
                 if (questions.isNotEmpty)
-                  AppHtmlView(html: questions, isDark: isDark)
+                  AppHtmlView(html: questions, isDark: isDark, fontSize: 16.0)
                 else
                   Text('প্রশ্নপত্র সংরক্ষিত নেই।', style: AppTheme.bnStyle(fontSize: 12, color: Colors.grey)),
               ],
@@ -345,7 +345,7 @@ class _WrittenExamResultScreenState extends State<WrittenExamResultScreen> with 
                 ),
                 const Divider(height: 16),
                 if (answerKeys.isNotEmpty)
-                  AppHtmlView(html: answerKeys, isDark: isDark)
+                  AppHtmlView(html: answerKeys, isDark: isDark, fontSize: 16.0)
                 else
                   Text('মডেল সমাধান এখনো প্রকাশিত হয়নি।', style: AppTheme.bnStyle(fontSize: 12, color: Colors.grey)),
               ],

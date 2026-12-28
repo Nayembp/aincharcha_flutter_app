@@ -1,6 +1,8 @@
+import 'dart:convert';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import '../api/api_client.dart';
 import '../api/api_endpoints.dart';
@@ -18,6 +20,36 @@ class NotificationService {
   static final FlutterLocalNotificationsPlugin _localNotifications =
       FlutterLocalNotificationsPlugin();
   static bool _firebaseInitialized = false;
+  static Function(Map<String, dynamic> data)? onNotificationTap;
+  static Map<String, dynamic>? _pendingTapData;
+
+  static void setTapHandler(Function(Map<String, dynamic> data) handler) {
+    onNotificationTap = handler;
+    if (_pendingTapData != null) {
+      final pending = _pendingTapData!;
+      _pendingTapData = null;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        handler(pending);
+      });
+    }
+  }
+
+  static void _dispatchTap(Map<String, dynamic> data) {
+    if (onNotificationTap != null) {
+      onNotificationTap!(data);
+    } else {
+      _pendingTapData = data;
+    }
+  }
+
+  static const AndroidNotificationChannel _alertsChannel = AndroidNotificationChannel(
+    'aincharcha_alerts_v2',
+    'আইনচর্চা নোটিফিকেশন',
+    description: 'লাইভ ক্লাস, পরীক্ষা ও অন্যান্য গুরুত্বপূর্ণ নোটিফিকেশন',
+    importance: Importance.max,
+    playSound: true,
+    enableVibration: true,
+  );
 
   static Future<void> init() async {
     const androidInit = AndroidInitializationSettings('@mipmap/ic_launcher');
@@ -25,13 +57,26 @@ class NotificationService {
     const settings = InitializationSettings(android: androidInit, iOS: iosInit);
 
     try {
-      await _localNotifications.initialize(settings: settings);
+      await _localNotifications.initialize(
+        settings: settings,
+        onDidReceiveNotificationResponse: (NotificationResponse details) {
+          if (details.payload != null && details.payload!.isNotEmpty) {
+            try {
+              final decoded = jsonDecode(details.payload!);
+              if (decoded is Map<String, dynamic>) {
+                _dispatchTap(decoded);
+                return;
+              }
+            } catch (_) {}
+            _dispatchTap({'action_url': details.payload});
+          }
+        },
+      );
 
-      // Request Android 13+ permission
-      await _localNotifications
-          .resolvePlatformSpecificImplementation<
-              AndroidFlutterLocalNotificationsPlugin>()
-          ?.requestNotificationsPermission();
+      final androidPlugin = _localNotifications
+          .resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>();
+      await androidPlugin?.createNotificationChannel(_alertsChannel);
+      await androidPlugin?.requestNotificationsPermission();
     } catch (_) {
       // Graceful initialization fallback
     }
@@ -71,10 +116,21 @@ class NotificationService {
             id: DateTime.now().millisecondsSinceEpoch ~/ 1000,
             title: title,
             body: body,
-            payload: message.data['action_url']?.toString(),
+            payload: jsonEncode(message.data),
           );
         }
       });
+
+      // Handle notification tap when app is in background
+      FirebaseMessaging.onMessageOpenedApp.listen((RemoteMessage message) {
+        _dispatchTap(Map<String, dynamic>.from(message.data));
+      });
+
+      // Handle notification tap when app was terminated
+      final initialMessage = await messaging.getInitialMessage();
+      if (initialMessage != null) {
+        _dispatchTap(Map<String, dynamic>.from(initialMessage.data));
+      }
 
       // Keep backend FCM token synced when refreshed
       messaging.onTokenRefresh.listen((newToken) {
@@ -126,15 +182,18 @@ class NotificationService {
     required String body,
     String? payload,
   }) async {
-    const androidDetails = AndroidNotificationDetails(
-      'aincharcha_alerts',
+    final androidDetails = AndroidNotificationDetails(
+      'aincharcha_alerts_v2',
       'আইনচর্চা নোটিফিকেশন',
       channelDescription: 'লাইভ ক্লাস, পরীক্ষা ও অন্যান্য গুরুত্বপূর্ণ নোটিফিকেশন',
       importance: Importance.max,
       priority: Priority.high,
+      visibility: NotificationVisibility.public,
+      ticker: title,
+      color: const Color(0xFF022F97),
       showWhen: true,
     );
-    const notificationDetails = NotificationDetails(android: androidDetails);
+    final notificationDetails = NotificationDetails(android: androidDetails);
     await _localNotifications.show(
       id: id,
       title: title,

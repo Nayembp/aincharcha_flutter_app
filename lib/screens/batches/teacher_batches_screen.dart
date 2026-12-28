@@ -15,6 +15,7 @@ import '../../providers/shell_navigation_provider.dart';
 import '../../providers/theme_provider.dart';
 import '../../widgets/app_top_bar.dart';
 import 'batch_workspace_screen.dart';
+import '../wallet/wallet_screen.dart';
 
 class TeacherBatchesScreen extends StatefulWidget {
   final Map<String, dynamic> teacher;
@@ -482,7 +483,7 @@ class _TeacherBatchesScreenState extends State<TeacherBatchesScreen> {
                               onPressed: () {
                                 Navigator.pop(modalCtx);
                                 final nav = Provider.of<ShellNavigationProvider>(context, listen: false);
-                                nav.switchTab(2);
+                                nav.pushSubPage(const WalletScreen(), title: 'ওয়ালেট ও রিচার্জ');
                               },
                               icon: const Icon(Icons.account_balance_wallet_rounded, size: 16, color: Colors.white),
                               label: Text('ওয়ালেট রিচার্জ করুন', style: AppTheme.bnStyle(fontSize: 12.5, fontWeight: FontWeight.bold, color: Colors.white)),

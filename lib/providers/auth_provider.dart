@@ -86,14 +86,9 @@ class AuthProvider extends ChangeNotifier {
       if (response.data['success'] == true) {
         final tempUser = UserModel.fromJson(response.data['user']);
 
-        // Client-side Student Role Enforcement
-        if (tempUser.role != 'student') {
-          String roleLabel = 'শিক্ষক/এডমিন';
-          if (tempUser.role == 'teacher') {
-            roleLabel = 'শিক্ষক (Teacher)';
-          } else if (tempUser.role == 'admin' || tempUser.role == 'super_admin') {
-            roleLabel = 'এডমিন (Admin)';
-          }
+        // Client-side Student Role Enforcement (legacy accounts may have role='user' or empty)
+        if (tempUser.role == 'teacher' || tempUser.role == 'admin' || tempUser.role == 'super_admin') {
+          String roleLabel = tempUser.role == 'teacher' ? 'শিক্ষক (Teacher)' : 'এডমিন (Admin)';
           _errorMessage = 'আপনি একজন $roleLabel। মোবাইল অ্যাপটি শুধুমাত্র শিক্ষার্থীদের (Students) ব্যবহারের জন্য।';
           _token = null;
           _user = null;
@@ -400,6 +395,113 @@ class AuthProvider extends ChangeNotifier {
     }
   }
 
+  Future<Map<String, dynamic>> sendLoginOtp({required String phone}) async {
+    _isLoading = true;
+    _errorMessage = null;
+    notifyListeners();
+
+    try {
+      final cleanPhone = BnFormatter.toEn(phone.trim());
+      final res = await ApiClient.dio.post(
+        '/auth/send-login-otp',
+        data: {'phone': cleanPhone},
+      );
+      _isLoading = false;
+      notifyListeners();
+      return {
+        'success': res.data['success'] == true,
+        'is_new_user': res.data['is_new_user'] == true,
+        'message': res.data['message'] ?? 'OTP পাঠানো হয়েছে।',
+        'expires_in_seconds': res.data['expires_in_seconds'] ?? 300,
+        'resend_in_seconds': res.data['resend_in_seconds'] ?? 60,
+        'debug_otp': res.data['debug_otp'],
+      };
+    } on DioException catch (e) {
+      _isLoading = false;
+      final data = e.response?.data;
+      final msg = (data is Map && data['message'] != null)
+          ? data['message'].toString()
+          : 'OTP পাঠানো যায়নি। নম্বর যাচাই করুন।';
+      _errorMessage = msg;
+      notifyListeners();
+      return {
+        'success': false,
+        'message': msg,
+        'resend_in_seconds': (data is Map ? data['resend_in_seconds'] : null),
+      };
+    } catch (_) {
+      _isLoading = false;
+      _errorMessage = 'সার্ভারে সংযোগ করা যায়নি।';
+      notifyListeners();
+      return {'success': false, 'message': 'সার্ভারে সংযোগ করা যায়নি।'};
+    }
+  }
+
+  Future<bool> verifyLoginOtp({
+    required String phone,
+    required String otp,
+    String? name,
+    String? pin,
+  }) async {
+    _isLoading = true;
+    _errorMessage = null;
+    _deviceMismatchWarning = null;
+    notifyListeners();
+
+    try {
+      final cleanPhone = BnFormatter.toEn(phone.trim());
+      final cleanOtp = BnFormatter.toEn(otp.trim());
+      final res = await ApiClient.dio.post(
+        '/auth/verify-login-otp',
+        data: {
+          'phone': cleanPhone,
+          'otp': cleanOtp,
+          if (name != null && name.trim().isNotEmpty) 'name': name.trim(),
+          if (pin != null && pin.trim().isNotEmpty) 'pin': BnFormatter.toEn(pin.trim()),
+          'device_uuid': DeviceService.deviceUuid,
+          'device_model': DeviceService.deviceModel,
+        },
+      );
+
+      if (res.data['success'] == true) {
+        final tempUser = UserModel.fromJson(res.data['user']);
+        if (tempUser.role == 'teacher' || tempUser.role == 'admin' || tempUser.role == 'super_admin') {
+          _errorMessage = 'আপনি একজন শিক্ষক/এডমিন। মোবাইল অ্যাপটি শুধুমাত্র শিক্ষার্থীদের ব্যবহারের জন্য।';
+          _token = null;
+          _user = null;
+          _isLoading = false;
+          notifyListeners();
+          return false;
+        }
+        _token = res.data['token'];
+        _user = tempUser;
+        await StorageService.saveToken(_token!);
+        await StorageService.saveUser(_user!.toJson());
+        NotificationService.syncFcmTokenToServer();
+        _isLoading = false;
+        notifyListeners();
+        return true;
+      }
+      _errorMessage = res.data['message'] ?? 'OTP যাচাই ব্যর্থ হয়েছে।';
+      _isLoading = false;
+      notifyListeners();
+      return false;
+    } on DioException catch (e) {
+      _isLoading = false;
+      final data = e.response?.data;
+      _errorMessage = (data is Map && data['message'] != null)
+          ? data['message'].toString()
+          : 'ভুল অথবা মেয়াদোত্তীর্ণ ওটিপি কোড।';
+      notifyListeners();
+      return false;
+    } catch (_) {
+      _isLoading = false;
+      _errorMessage = 'সার্ভারে সংযোগ করা যায়নি।';
+      notifyListeners();
+      return false;
+    }
+  }
+
   Future<void> logout() async {
     _deviceMismatchWarning = null;
     try {
@@ -411,5 +513,51 @@ class AuthProvider extends ChangeNotifier {
     _user = null;
     _deviceMismatchWarning = null;
     notifyListeners();
+  }
+
+  Future<Map<String, dynamic>> sendDeleteAccountOtp() async {
+    try {
+      final res = await ApiClient.dio.post('/auth/delete-account/send-otp');
+      if (res.data is Map) {
+        return Map<String, dynamic>.from(res.data as Map);
+      }
+      return {'success': false, 'message': 'OTP পাঠানো যায়নি।'};
+    } on DioException catch (e) {
+      final data = e.response?.data;
+      if (data is Map && data['message'] != null) {
+        return {
+          'success': false,
+          'message': data['message'].toString(),
+          'resend_in_seconds': data['resend_in_seconds'],
+        };
+      }
+      return {'success': false, 'message': 'নেটওয়ার্ক সমস্যার কারণে OTP পাঠানো যায়নি।'};
+    } catch (_) {
+      return {'success': false, 'message': 'নেটওয়ার্ক সমস্যার কারণে OTP পাঠানো যায়নি।'};
+    }
+  }
+
+  Future<Map<String, dynamic>> deleteAccount({required String otp}) async {
+    try {
+      final cleanOtp = BnFormatter.toEn(otp.trim());
+      final res = await ApiClient.dio.post('/auth/delete-account', data: {'otp': cleanOtp});
+      if (res.data is Map && res.data['success'] == true) {
+        await StorageService.clearAuth();
+        _token = null;
+        _user = null;
+        _deviceMismatchWarning = null;
+        notifyListeners();
+        return {'success': true, 'message': res.data['message'] ?? 'অ্যাকাউন্ট ডিলিট সম্পন্ন হয়েছে।'};
+      }
+      return {'success': false, 'message': res.data['message'] ?? 'অ্যাকাউন্ট ডিলিট করা যায়নি।'};
+    } on DioException catch (e) {
+      final data = e.response?.data;
+      if (data is Map && data['message'] != null) {
+        return {'success': false, 'message': data['message'].toString()};
+      }
+      return {'success': false, 'message': 'নেটওয়ার্ক সমস্যার কারণে অ্যাকাউন্ট ডিলিট করা যায়নি।'};
+    } catch (e) {
+      return {'success': false, 'message': 'নেটওয়ার্ক সমস্যার কারণে অ্যাকাউন্ট ডিলিট করা যায়নি।'};
+    }
   }
 }
