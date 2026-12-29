@@ -218,8 +218,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             final title = (current['title'] ?? 'বিজ্ঞপ্তি').toString();
             final linkUrl = (current['link_url'] ?? '').toString();
             final batchTitle = (current['batch_title'] ?? '').toString();
-            final batchId = current['batch_id'] as int? ?? 0;
-            final isNotice = current['type'] == 'notice' || current['content'] != null;
+            final batchId = BnFormatter.parseInt(current['batch_id']);
+            final isNotice = current['is_notice'] == true || current['type'] == 'notice';
 
             return Dialog(
               shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
@@ -286,7 +286,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                         itemBuilder: (context, i) {
                           final item = popups[i];
                           final img = (item['image_url'] ?? '').toString();
-                          final text = (item['content'] ?? item['description'] ?? '').toString();
+                          final text = (item['body_text'] ?? item['content'] ?? item['description'] ?? '').toString();
 
                           return SingleChildScrollView(
                             physics: const BouncingScrollPhysics(),

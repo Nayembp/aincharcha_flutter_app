@@ -1139,6 +1139,7 @@ class _InlineVideoPlayer extends StatefulWidget {
 class _InlineVideoPlayerState extends State<_InlineVideoPlayer> {
   late final WebViewController _controller;
   bool _isLoading = true;
+  bool _isYoutube = false;
 
   @override
   void initState() {
@@ -1148,6 +1149,17 @@ class _InlineVideoPlayerState extends State<_InlineVideoPlayer> {
       ..setBackgroundColor(Colors.black)
       ..setNavigationDelegate(
         NavigationDelegate(
+          onNavigationRequest: (request) {
+            final u = request.url.toLowerCase();
+            // Block opening YouTube watch page / external share intents
+            if (u.contains('youtube.com/watch') ||
+                u.contains('youtu.be/') ||
+                u.startsWith('intent://') ||
+                u.startsWith('vnd.youtube:')) {
+              return NavigationDecision.prevent;
+            }
+            return NavigationDecision.navigate;
+          },
           onPageFinished: (_) {
             if (mounted) setState(() => _isLoading = false);
           },
@@ -1160,17 +1172,21 @@ class _InlineVideoPlayerState extends State<_InlineVideoPlayer> {
     final v = widget.video;
     final yId = v.effectiveYoutubeId;
     if (yId != null && yId.isNotEmpty) {
+      _isYoutube = true;
       final html = '''
 <!DOCTYPE html>
 <html>
 <head>
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-  <style>html,body{margin:0;padding:0;width:100%;height:100%;background:#000;overflow:hidden;}iframe{width:100%;height:100%;border:0;}</style>
+  <style>
+    html,body{margin:0;padding:0;width:100%;height:100%;background:#000;overflow:hidden;-webkit-user-select:none;-webkit-touch-callout:none;}
+    iframe{width:100%;height:100%;border:0;}
+  </style>
 </head>
-<body>
+<body oncontextmenu="return false;">
   <iframe
-    src="https://www.youtube.com/embed/$yId?autoplay=1&playsinline=1&rel=0&modestbranding=1&origin=https://aincharcha.com"
-    allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share; fullscreen"
+    src="https://www.youtube-nocookie.com/embed/$yId?autoplay=1&playsinline=1&rel=0&modestbranding=1&iv_load_policy=3&origin=https://aincharcha.com"
+    allow="accelerometer; autoplay; encrypted-media; gyroscope; picture-in-picture"
     allowfullscreen>
   </iframe>
 </body>
@@ -1203,6 +1219,34 @@ class _InlineVideoPlayerState extends State<_InlineVideoPlayer> {
     return Stack(
       children: [
         WebViewWidget(controller: _controller),
+        // Custom transparent touch shields on YouTube top bar (Share/Copy Link)
+        // and bottom-right YouTube logo to prevent copying/leaving the app.
+        if (_isYoutube) ...[
+          Positioned(
+            top: 0,
+            left: 0,
+            right: 0,
+            height: 54,
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: () {},
+              onLongPress: () {},
+              child: const SizedBox.expand(),
+            ),
+          ),
+          Positioned(
+            bottom: 0,
+            right: 0,
+            width: 140,
+            height: 48,
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: () {},
+              onLongPress: () {},
+              child: const SizedBox.expand(),
+            ),
+          ),
+        ],
         if (_isLoading)
           const Center(
             child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2.5),

@@ -9,6 +9,7 @@ import '../core/services/notification_service.dart';
 import '../core/services/offline_sync_service.dart';
 import '../core/widgets/app_dialog.dart';
 import '../widgets/notices_bottom_sheet.dart';
+import '../widgets/floating_audio_player.dart';
 import '../core/theme/app_colors.dart';
 import '../core/theme/app_theme.dart';
 import '../providers/exam_provider.dart';
@@ -61,6 +62,13 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
         setState(() {
           _dismissInitialSync = true;
         });
+      }
+    });
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        Provider.of<OfflineSyncService>(context, listen: false)
+            .setOfflineMode(ApiClient.isOffline);
       }
     });
 
@@ -122,7 +130,11 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
       } else if (type.contains('chat') || actionUrl.contains('chat')) {
         nav.switchTab(2);
       } else {
-        NoticesBottomSheet.show(context);
+        final noticeId = (data['notice_id'] ?? '').toString();
+        NoticesBottomSheet.show(
+          context,
+          initialNoticeId: noticeId.isNotEmpty ? noticeId : null,
+        );
       }
     });
 
@@ -149,6 +161,8 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
 
   @override
   void dispose() {
+    ApiClient.onNetworkOffline = null;
+    ApiClient.onConnectionRestored = null;
     _initialSyncTimeoutTimer?.cancel();
     _deviceHeartbeatTimer?.cancel();
     _studyTimer?.cancel();
@@ -170,8 +184,12 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed && mounted) {
+    if (!mounted) return;
+    if (state == AppLifecycleState.resumed) {
+      ApiClient.setAppForeground(true);
       Provider.of<AuthProvider>(context, listen: false).fetchProfile();
+    } else if (state == AppLifecycleState.paused || state == AppLifecycleState.detached) {
+      ApiClient.setAppForeground(false);
     }
   }
 
@@ -319,47 +337,48 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
             ),
             if ((nav.hasSubPage || nav.currentTabIndex != 2) && nav.subPage is! CommunityChatScreen)
               Positioned(
-              right: 14,
-              bottom: 16,
-              child: ClipOval(
-                child: BackdropFilter(
-                  filter: ImageFilter.blur(sigmaX: 10, sigmaY: 10),
-                  child: Material(
-                    color: const Color(0xFF25D366).withValues(alpha: 0.78),
-                    shape: const CircleBorder(),
-                    elevation: 6,
-                    child: InkWell(
-                      customBorder: const CircleBorder(),
-                      onTap: () async {
-                        final raw = (pInfo['whatsapp'] ?? pInfo['helpline'] ?? '01742201187').toString().replaceAll(RegExp(r'[^\d+]'), '');
-                        final wa = raw.startsWith('0') ? '88$raw' : raw;
-                        final uri = Uri.parse('https://wa.me/$wa');
-                        await launchUrl(uri, mode: LaunchMode.externalApplication);
-                      },
-                      child: Container(
-                        width: 52,
-                        height: 52,
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          border: Border.all(
-                            color: Colors.white.withValues(alpha: 0.85),
-                            width: 1.8,
-                          ),
-                          boxShadow: [
-                            BoxShadow(
-                              color: const Color(0xFF25D366).withValues(alpha: 0.35),
-                              blurRadius: 12,
-                              spreadRadius: 1,
+                right: 14,
+                bottom: 16,
+                child: ClipOval(
+                  child: BackdropFilter(
+                    filter: ImageFilter.blur(sigmaX: 10, sigmaY: 10),
+                    child: Material(
+                      color: const Color(0xFF25D366).withValues(alpha: 0.78),
+                      shape: const CircleBorder(),
+                      elevation: 6,
+                      child: InkWell(
+                        customBorder: const CircleBorder(),
+                        onTap: () async {
+                          final raw = (pInfo['whatsapp'] ?? pInfo['helpline'] ?? '01742201187').toString().replaceAll(RegExp(r'[^\d+]'), '');
+                          final wa = raw.startsWith('0') ? '88$raw' : raw;
+                          final uri = Uri.parse('https://wa.me/$wa');
+                          await launchUrl(uri, mode: LaunchMode.externalApplication);
+                        },
+                        child: Container(
+                          width: 52,
+                          height: 52,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            border: Border.all(
+                              color: Colors.white.withValues(alpha: 0.85),
+                              width: 1.8,
                             ),
-                          ],
+                            boxShadow: [
+                              BoxShadow(
+                                color: const Color(0xFF25D366).withValues(alpha: 0.35),
+                                blurRadius: 12,
+                                spreadRadius: 1,
+                              ),
+                            ],
+                          ),
+                          child: const Icon(Icons.support_agent_rounded, color: Colors.white, size: 28),
                         ),
-                        child: const Icon(Icons.support_agent_rounded, color: Colors.white, size: 28),
                       ),
                     ),
                   ),
                 ),
               ),
-            ),
+            const FloatingAudioPlayer(),
           ],
         ),
         bottomNavigationBar: Container(

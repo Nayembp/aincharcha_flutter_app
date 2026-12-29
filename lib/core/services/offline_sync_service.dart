@@ -357,7 +357,8 @@ class OfflineSyncService extends ChangeNotifier {
         _lastSyncedAt ??= DateTime.now().toIso8601String();
       }
     } catch (e) {
-      _isOfflineMode = true;
+      final online = await ApiClient.checkConnectivityNow();
+      _isOfflineMode = !online;
       _lastSyncedAt ??= DateTime.now().toIso8601String();
       try {
         final prefs = await SharedPreferences.getInstance();

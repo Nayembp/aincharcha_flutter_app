@@ -4,7 +4,7 @@ import '../core/theme/app_colors.dart';
 
 class ThemeProvider extends ChangeNotifier {
   bool _isDarkMode = false;
-  String _currentPaletteKey = 'emerald';
+  String _currentPaletteKey = 'aincharcha_brand';
   bool _isGlassmorphic = true;
 
   bool get isDarkMode => _isDarkMode;

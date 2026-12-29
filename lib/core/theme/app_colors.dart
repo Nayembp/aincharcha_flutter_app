@@ -84,8 +84,8 @@ class AppColors {
     ),
   };
 
-  // Currently Active Theme Palette (Default to 10MS Emerald 3D Ambient Theme)
-  static ThemePalette currentPalette = palettes['emerald']!;
+  // Currently Active Theme Palette (Default to Aincharcha Official Brand Theme)
+  static ThemePalette currentPalette = palettes['aincharcha_brand']!;
 
   static void setPalette(String key) {
     if (palettes.containsKey(key)) {

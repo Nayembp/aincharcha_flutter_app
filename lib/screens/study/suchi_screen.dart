@@ -753,6 +753,28 @@ class _SuchiScreenState extends State<SuchiScreen> {
                               }
 
                               final groupKeys = grouped.keys.toList();
+                              final bool hasRealChapters = chapters.isNotEmpty &&
+                                  !(groupKeys.length == 1 && groupKeys.first == 'সাধারণ অধ্যায় / বিষয়াবলি');
+
+                              if (!hasRealChapters) {
+                                return ListView.builder(
+                                  controller: _scrollController,
+                                  padding: const EdgeInsets.fromLTRB(12, 10, 12, 80),
+                                  itemCount: displayClauses.length + (showUnlockCard ? 1 : 0),
+                                  itemBuilder: (ctx, idx) {
+                                    if (idx == displayClauses.length && showUnlockCard) {
+                                      return PackagesUnlockCard(
+                                        title: 'আরও ${BnFormatter.toBnNumber(filteredClauses.length - suchiFreeLimit)}টি ধারা পড়তে প্যাকেজ সক্রিয় করুন',
+                                        subtitle: 'ফ্রি প্রিভিউ হিসেবে প্রথম ${BnFormatter.toBnNumber(suchiFreeLimit)}টি ধারা উন্মুক্ত রয়েছে। পূর্ণাঙ্গ সূচি পড়তে প্যাকেজ কিনুন।',
+                                        accentColor: AppColors.primaryFor(isDark),
+                                        isDark: isDark,
+                                      );
+                                    }
+                                    return _buildClauseCard(displayClauses[idx], idx + 1, isDark, syncService);
+                                  },
+                                );
+                              }
+
                               return ListView.builder(
                                 controller: _scrollController,
                                 padding: const EdgeInsets.fromLTRB(12, 10, 12, 80),

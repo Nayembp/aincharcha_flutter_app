@@ -144,7 +144,7 @@ class _SplashScreenState extends State<SplashScreen> with SingleTickerProviderSt
                       Padding(
                         padding: const EdgeInsets.symmetric(horizontal: 36),
                         child: Text(
-                          'আইন ও পদোন্নতি পরীক্ষার আধুনিক ডিজিটাল প্ল্যাটফর্ম',
+                          'সঠিক প্রস্তুতি, সহজ পদোন্নতি',
                           textAlign: TextAlign.center,
                           style: AppTheme.bnStyle(
                             fontSize: 12.5,

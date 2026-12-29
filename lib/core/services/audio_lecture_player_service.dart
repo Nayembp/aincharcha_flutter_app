@@ -2,6 +2,7 @@ import 'dart:io';
 import 'package:audio_service/audio_service.dart';
 import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart' show Color;
 import '../../models/audio_lecture_model.dart';
 import '../../models/download_item.dart';
 import '../api/api_endpoints.dart';
@@ -36,8 +37,20 @@ class AudioLecturePlayerService extends ChangeNotifier {
   double get playbackSpeed => _playbackSpeed;
   Duration get duration => _duration;
   Duration get position => _position;
-  bool get hasNext => _currentIndex >= 0 && _currentIndex + 1 < _playlist.length;
-  bool get hasPrevious => _currentIndex > 0 && _playlist.isNotEmpty;
+  bool get hasNext => _nextPlayableIndex(_currentIndex + 1, step: 1) != -1;
+  bool get hasPrevious => _nextPlayableIndex(_currentIndex - 1, step: -1) != -1;
+
+  int _nextPlayableIndex(int startIndex, {required int step}) {
+    if (_playlist.isEmpty) return -1;
+    int i = startIndex;
+    while (i >= 0 && i < _playlist.length) {
+      if (kIsWeb || _findLocalPath(_playlist[i]).isNotEmpty) {
+        return i;
+      }
+      i += step;
+    }
+    return -1;
+  }
 
   Future<void> init() {
     return _initFuture ??= _doInit();
@@ -52,7 +65,11 @@ class AudioLecturePlayerService extends ChangeNotifier {
             androidNotificationChannelId: 'com.Ain.charcha.audio',
             androidNotificationChannelName: 'অডিও লেকচার প্লেয়ার',
             androidNotificationOngoing: false,
-            androidStopForegroundOnPause: false,
+            androidStopForegroundOnPause: true,
+            androidShowNotificationBadge: false,
+            notificationColor: Color(0xFF022F97),
+            fastForwardInterval: Duration(seconds: 10),
+            rewindInterval: Duration(seconds: 10),
             androidNotificationIcon: 'mipmap/ic_launcher',
           ),
         );
@@ -218,7 +235,17 @@ class AudioLecturePlayerService extends ChangeNotifier {
     final localPath = _findLocalPath(audio);
 
     try {
-      if (!kIsWeb && localPath.isNotEmpty) {
+      if (!kIsWeb) {
+        if (localPath.isEmpty) {
+          // Strict offline-only playback on mobile: never stream from server
+          debugPrint('Skipped undownloaded audio (no server streaming): ${audio.title}');
+          if (skipStop && _autoPlayEnabled && hasNext) {
+            await skipToNext(fromCompletion: true);
+          } else {
+            await stop();
+          }
+          return;
+        }
         final file = File(localPath);
         if (await file.exists() && await file.length() > 0) {
           await _player.play(DeviceFileSource(localPath));
@@ -227,7 +254,11 @@ class AudioLecturePlayerService extends ChangeNotifier {
           }
           return;
         }
+        await stop();
+        return;
       }
+
+      // Web fallback only
       await _player.play(UrlSource(resolvedUrl));
       if (_playbackSpeed != 1.0) {
         await _player.setPlaybackRate(_playbackSpeed);
@@ -255,14 +286,16 @@ class AudioLecturePlayerService extends ChangeNotifier {
   }
 
   Future<void> skipToNext({bool fromCompletion = false}) async {
-    if (!hasNext) return;
-    _currentIndex++;
+    final nextIdx = _nextPlayableIndex(_currentIndex + 1, step: 1);
+    if (nextIdx == -1) return;
+    _currentIndex = nextIdx;
     await _playAtCurrentIndex(skipStop: fromCompletion);
   }
 
   Future<void> skipToPrevious() async {
-    if (!hasPrevious) return;
-    _currentIndex--;
+    final prevIdx = _nextPlayableIndex(_currentIndex - 1, step: -1);
+    if (prevIdx == -1) return;
+    _currentIndex = prevIdx;
     await _playAtCurrentIndex();
   }
 
@@ -290,6 +323,8 @@ class _LectureAudioHandler extends BaseAudioHandler with SeekHandler {
         id: audio.id.toString(),
         album: audio.subjectName,
         title: audio.title,
+        displayTitle: audio.title,
+        displaySubtitle: audio.subjectName,
         artist: audio.topicName.isNotEmpty ? audio.topicName : 'আইনচর্চা অডিও লেকচার',
         duration: _service.duration > Duration.zero ? _service.duration : null,
       ),
@@ -361,5 +396,14 @@ class _LectureAudioHandler extends BaseAudioHandler with SeekHandler {
   Future<void> skipToPrevious() => _service.skipToPrevious();
 
   @override
-  Future<void> stop() => _service.stop();
+  Future<void> stop() async {
+    await _service.stop();
+    await super.stop();
+  }
+
+  @override
+  Future<void> onTaskRemoved() async {
+    await _service.stop();
+    await super.onTaskRemoved();
+  }
 }

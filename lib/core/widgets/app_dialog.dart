@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
@@ -14,6 +15,18 @@ import '../../screens/wallet/wallet_screen.dart';
 
 class AppDialog {
   static OverlayEntry? _activeTopBanner;
+  static Timer? _activeTopBannerTimer;
+
+  static void dismissTopNotification() {
+    _activeTopBannerTimer?.cancel();
+    _activeTopBannerTimer = null;
+    try {
+      if (_activeTopBanner?.mounted == true) {
+        _activeTopBanner?.remove();
+      }
+    } catch (_) {}
+    _activeTopBanner = null;
+  }
 
   /// Top Sliding Notification Banner Component
   static void showTopNotification({
@@ -25,15 +38,10 @@ class AppDialog {
     bool isWarning = false,
     Duration duration = const Duration(seconds: 3),
   }) {
-    final overlay = Overlay.maybeOf(context);
+    final overlay = Overlay.maybeOf(context, rootOverlay: true);
     if (overlay == null) return;
 
-    try {
-      if (_activeTopBanner?.mounted == true) {
-        _activeTopBanner?.remove();
-      }
-    } catch (_) {}
-    _activeTopBanner = null;
+    dismissTopNotification();
 
     late OverlayEntry overlayEntry;
 
@@ -99,10 +107,7 @@ class AppDialog {
                           padding: EdgeInsets.zero,
                           constraints: const BoxConstraints(),
                           icon: const Icon(Icons.close_rounded, color: Colors.white70, size: 18),
-                          onPressed: () {
-                            if (overlayEntry.mounted) overlayEntry.remove();
-                            if (_activeTopBanner == overlayEntry) _activeTopBanner = null;
-                          },
+                          onPressed: dismissTopNotification,
                         ),
                       ],
                     ),
@@ -118,14 +123,7 @@ class AppDialog {
     _activeTopBanner = overlayEntry;
     overlay.insert(overlayEntry);
 
-    Future.delayed(duration, () {
-      if (overlayEntry.mounted) {
-        overlayEntry.remove();
-      }
-      if (_activeTopBanner == overlayEntry) {
-        _activeTopBanner = null;
-      }
-    });
+    _activeTopBannerTimer = Timer(duration, dismissTopNotification);
   }
 
   static void showLoading({

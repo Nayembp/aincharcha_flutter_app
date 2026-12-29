@@ -58,7 +58,7 @@ class StorageService {
   }
 
   static String getThemePalette() {
-    return _prefs.getString(_paletteKey) ?? 'emerald';
+    return _prefs.getString(_paletteKey) ?? 'aincharcha_brand';
   }
 
   // Glassmorphism & 3D Ambient Mode
