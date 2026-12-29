@@ -245,7 +245,7 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
     }
 
     final minVer = pInfo['min_app_version']?.toString() ?? '1.0.4';
-    if (pInfo['force_update'] == true && _isVersionOlder('1.0.6', minVer)) {
+    if (pInfo['force_update'] == true && _isVersionOlder('1.0.1', minVer)) {
       final playUrl = pInfo['play_store_url']?.toString() ?? 'https://play.google.com/store/apps/details?id=com.Ain.charcha';
       return Scaffold(
         backgroundColor: isDark ? AppColors.darkBackground : Colors.white,
