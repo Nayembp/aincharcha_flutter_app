@@ -1,7 +1,10 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:ui';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:in_app_update/in_app_update.dart';
 import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../core/api/api_client.dart';
@@ -41,6 +44,9 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
   DateTime? _lastBackPressTime;
   bool _dismissInitialSync = false;
   Timer? _initialSyncTimeoutTimer;
+  String _installedAppVersion = '1.0.2';
+  static const MethodChannel _appInfoChannel = MethodChannel('com.aincharcha/app_info');
+  bool _isCheckingPlayUpdate = false;
 
   // 5 core destinations: Home, Model Test, Community Chat (Center Elevated), My Batches, Profile
   final List<Widget> _pages = const [
@@ -67,10 +73,13 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) {
-        Provider.of<OfflineSyncService>(context, listen: false)
-            .setOfflineMode(ApiClient.isOffline);
+        final syncService = Provider.of<OfflineSyncService>(context, listen: false);
+        syncService.setOfflineMode(ApiClient.isOffline);
+        syncService.fetchPlatformInfoAndCheckDelta();
+        _checkPlayStoreInAppUpdate();
       }
     });
+    _loadInstalledAppVersion();
 
     ApiClient.onNetworkOffline = (msg) {
       if (!mounted) return;
@@ -170,6 +179,39 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
     super.dispose();
   }
 
+  Future<void> _loadInstalledAppVersion() async {
+    try {
+      final ver = await _appInfoChannel.invokeMethod<String>('getVersion');
+      if (ver != null && ver.isNotEmpty && mounted) {
+        setState(() {
+          _installedAppVersion = ver.split('+').first.trim();
+        });
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _checkPlayStoreInAppUpdate() async {
+    if (kIsWeb || !Platform.isAndroid || _isCheckingPlayUpdate) return;
+    _isCheckingPlayUpdate = true;
+    try {
+      final info = await InAppUpdate.checkForUpdate();
+      if (info.updateAvailability == UpdateAvailability.updateAvailable) {
+        if (info.immediateUpdateAllowed) {
+          await InAppUpdate.performImmediateUpdate();
+        } else if (info.flexibleUpdateAllowed) {
+          final res = await InAppUpdate.startFlexibleUpdate();
+          if (res == AppUpdateResult.success) {
+            await InAppUpdate.completeFlexibleUpdate();
+          }
+        }
+      }
+    } catch (_) {
+      // Silently ignore on debug/sideloaded builds where Play Store API is unavailable
+    } finally {
+      _isCheckingPlayUpdate = false;
+    }
+  }
+
   bool _isVersionOlder(String current, String minVer) {
     final c = current.split('.').map((e) => int.tryParse(e) ?? 0).toList();
     final m = minVer.split('.').map((e) => int.tryParse(e) ?? 0).toList();
@@ -187,6 +229,7 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
     if (!mounted) return;
     if (state == AppLifecycleState.resumed) {
       ApiClient.setAppForeground(true);
+      Provider.of<OfflineSyncService>(context, listen: false).fetchPlatformInfoAndCheckDelta();
       Provider.of<AuthProvider>(context, listen: false).fetchProfile();
     } else if (state == AppLifecycleState.paused || state == AppLifecycleState.detached) {
       ApiClient.setAppForeground(false);
@@ -245,32 +288,47 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
     }
 
     final minVer = pInfo['min_app_version']?.toString() ?? '1.0.4';
-    if (pInfo['force_update'] == true && _isVersionOlder('1.0.1', minVer)) {
+    if (pInfo['force_update'] == true && _isVersionOlder(_installedAppVersion, minVer)) {
       final playUrl = pInfo['play_store_url']?.toString() ?? 'https://play.google.com/store/apps/details?id=com.Ain.charcha';
-      return Scaffold(
-        backgroundColor: isDark ? AppColors.darkBackground : Colors.white,
-        body: Center(
-          child: Padding(
-            padding: const EdgeInsets.all(28),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(Icons.system_update_rounded, size: 72, color: AppColors.primary),
-                const SizedBox(height: 16),
-                Text('নতুন ভার্সন আপডেট প্রয়োজন', style: AppTheme.bnStyle(fontSize: 20, fontWeight: FontWeight.bold)),
-                const SizedBox(height: 10),
-                Text(
-                  'আইনচর্চার নতুন আপডেট (v${pInfo['latest_app_version'] ?? minVer}) Google Play Store-এ এসেছে। অ্যাপ ব্যবহার চালিয়ে যেতে আপডেট করুন।',
-                  textAlign: TextAlign.center,
-                  style: AppTheme.bnStyle(fontSize: 14, color: Colors.grey),
-                ),
-                const SizedBox(height: 20),
-                ElevatedButton.icon(
-                  onPressed: () => launchUrl(Uri.parse(playUrl), mode: LaunchMode.externalApplication),
-                  icon: const Icon(Icons.shop_rounded, color: Colors.white),
-                  label: Text('Play Store থেকে আপডেট করুন', style: AppTheme.bnStyle(color: Colors.white, fontWeight: FontWeight.bold)),
-                ),
-              ],
+      return PopScope(
+        canPop: false,
+        child: Scaffold(
+          backgroundColor: isDark ? AppColors.darkBackground : Colors.white,
+          body: Center(
+            child: Padding(
+              padding: const EdgeInsets.all(28),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(Icons.system_update_rounded, size: 72, color: AppColors.primary),
+                  const SizedBox(height: 16),
+                  Text('নতুন ভার্সন আপডেট প্রয়োজন', style: AppTheme.bnStyle(fontSize: 20, fontWeight: FontWeight.bold)),
+                  const SizedBox(height: 10),
+                  Text(
+                    'আইনচর্চার নতুন আপডেট (v${pInfo['latest_app_version'] ?? minVer}) Google Play Store-এ এসেছে। অ্যাপ ব্যবহার চালিয়ে যেতে আপডেট করুন।',
+                    textAlign: TextAlign.center,
+                    style: AppTheme.bnStyle(fontSize: 14, color: Colors.grey),
+                  ),
+                  const SizedBox(height: 20),
+                  ElevatedButton.icon(
+                    onPressed: () async {
+                      if (!kIsWeb && Platform.isAndroid) {
+                        try {
+                          final info = await InAppUpdate.checkForUpdate();
+                          if (info.updateAvailability == UpdateAvailability.updateAvailable &&
+                              info.immediateUpdateAllowed) {
+                            await InAppUpdate.performImmediateUpdate();
+                            return;
+                          }
+                        } catch (_) {}
+                      }
+                      await launchUrl(Uri.parse(playUrl), mode: LaunchMode.externalApplication);
+                    },
+                    icon: const Icon(Icons.shop_rounded, color: Colors.white),
+                    label: Text('Play Store থেকে আপডেট করুন', style: AppTheme.bnStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+                  ),
+                ],
+              ),
             ),
           ),
         ),
